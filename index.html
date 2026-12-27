@@ -99,7 +99,7 @@ const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
-const GAME_VERSION = 9;     // everyone in a room needs the same version
+const GAME_VERSION = 10;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -291,6 +291,8 @@ const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length,
   start: [[440, 660, 880], 0.7, 5000, 0.25, 0.2],
   cold: [[880, 660, 440], 0.9, 300, 0.12, 0.22],
   fuse: [[262, 392, 523, 659], 0.8, 900, 0.3, 0.25],
+  laser: [[176, 353, 531], 0.3, 3200, 0.2, 0.07],
+  sizzle: [[], 0, 6500, 0.3, 0.22],
   boom: [[62, 44], 0.6, 420, 0.7, 0.7],
   slice: [[320], 0.09, 5200, 0.13, 0.3],
   zap: [[90, 1900], 0.16, 7000, 0.22, 0.25],
@@ -1803,12 +1805,13 @@ const bookDot = part(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshBasic
 bookDot.visible = false;
 
 let bookPage = 0; // 0 is the rules, 1 is the classes. Each player turns their own pages
+let mixPick = 0; // which spell's mixes you are reading about
 let travel = 0, bookHover = -1, bookDrawn = '', bookRest = 0;
 // Every button on the page: position, size, words, whether it is switched on, and what it does
 function bookButtons() {
   const b = [], add = (x, y, w, h, text, on, action, big) => b.push({ x, y, w, h, text, on, action, big });
   ['Rules', 'Classes', 'Mixes'].forEach((name, i) => add(50 + i * 163, 672, 153, 52, name, bookPage === i, { page: i }));
-  if (bookPage === 2) return b;
+  if (bookPage === 2) { SPELLS.forEach((s, i) => { add(50, 96 + i * 70, 480, 62, s.name, i === mixPick, { mix: i }); b[b.length - 1].icon = i; }); return b; }
   if (bookPage === 1) {
     CLASSES.forEach((c, i) => add(50, 98 + i * 79, 480, 68, c.name, i === myClass, { cls: i }));
     return b;
@@ -1841,14 +1844,13 @@ function drawBook() {
   g.textBaseline = 'middle'; g.textAlign = 'center';
   const words = (text, x, y, size, color = '#3a2417', weight = 700) => { g.fillStyle = color; g.font = weight + ' ' + size + 'px system-ui, sans-serif'; g.fillText(text, x, y); };
   if (bookPage === 2) {
-    // Every pair of spells and what it makes
-    words('Mixing spells', 290, 48, 46, '#7a2622'); words('Same in both hands', 862, 510, 34, '#7a2622');
-    const row = (c, x, y) => {
-      c.from.forEach((n, i) => { g.drawImage(ICONS[n].canvas, x + i * 47 - 22, y - 22, 44, 44); });
-      g.textAlign = 'left'; words(c.name, x + 82, y + (c.about ? -9 : 2), c.about ? 26 : 22); words(c.about, x + 82, y + 16, 19, '#5d4530', 600); g.textAlign = 'center';
-    };
-    COMBOS.slice(0, 21).forEach((c, i) => row(c, i < 12 ? 62 : 640, i < 12 ? 100 + i * 47.5 : 48 + (i - 12) * 47.5));
-    COMBOS.slice(21).forEach((c, i) => row({ ...c, about: '' }, i % 2 ? 912 : 640, 554 + (i >> 1) * 47.5));
+    // Pick a spell on the left, and see what it makes with each of the others
+    words('Mixing spells', 290, 50, 46, '#7a2622'); words(SPELLS[mixPick].name + ' and…', 862, 50, 46, '#7a2622');
+    SPELLS.forEach((_, i) => {
+      const c = COMBOS[comboOf(mixPick, i)], y = 124 + i * 77;
+      g.drawImage(ICONS[i].canvas, 620, y - 31, 62, 62);
+      g.textAlign = 'left'; words(c.name, 700, y - 13, 36); words(c.about, 700, y + 19, 25, '#5d4530', 600); g.textAlign = 'center';
+    });
   } else if (bookPage === 1) {
     // The class you are looking at, or the one you are using
     const c = CLASSES[buttons[bookHover]?.action.cls ?? myClass];
@@ -1874,6 +1876,7 @@ function drawBook() {
     g.fillStyle = b.on ? (b.action === 'start' ? '#c8501f' : '#7a2622') : i === bookHover ? '#cdb588' : '#ddcaa0';
     g.fillRect(b.x, b.y, b.w, b.h);
     if (i === bookHover) { g.strokeStyle = '#c8501f'; g.lineWidth = 6; g.strokeRect(b.x, b.y, b.w, b.h); }
+    if (b.icon !== undefined) g.drawImage(ICONS[b.icon].canvas, b.x + 8, b.y + 4, 54, 54);
     words(b.text, b.x + b.w / 2, b.y + b.h / 2 + 2, b.big ? (b.w < 200 ? 64 : 42) : 31, b.on ? '#fff6e4' : '#3a2417');
   });
   texture.needsUpdate = true;
@@ -1896,6 +1899,7 @@ function pressBook(i) {
   bookRest = 0.35;
   sound('page', BOOK);
   if (b.action.page !== undefined) bookPage = b.action.page;
+  else if (b.action.mix !== undefined) mixPick = b.action.mix;
   else if (b.action.cls !== undefined) chooseClass(b.action.cls);
   else if (net.mode === 'client') send({ t: 'rule', a: b.action }); else useRule(b.action);
   return true;
@@ -2914,6 +2918,7 @@ const KNOCK = 1, FREEZE = 2, LIFT = 4, SHOCK = 8, SHARP = 16, HIGH = 32; // high
 const SPELLS = [
   { name: 'Fire', about: ['Exploding ball', 'of flame'], color: 0xff8a2a, css: '#ff8a2a' }, { name: 'Gust', about: ['Knocks people', 'over'], color: 0xd6f6ff, css: '#bfeaf7' }, { name: 'Lightning', about: ['Jumps between', 'three enemies'], color: 0xffee58, css: '#f2d83b' },
   { name: 'Frost', about: ['Freezes one', 'enemy solid'], color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', about: ['Throws people', 'into the air'], color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', about: ['Heals you and', 'nearby friends'], color: 0x5fe07a, css: '#5fd077' }, { name: 'Time stop', about: ['Freezes all', 'but you'], color: 0xffe08a, css: '#d9a62e' },
+  { name: 'Laser', about: ['Burns holes for', 'five seconds'], color: 0xff2f68, css: '#ff5c86' },
 ];
 let spell = 0, healRest = 0;
 // In VR each hand has its own spell. On a phone or computer there is just one
@@ -2983,6 +2988,12 @@ function cast(hand, from, way, spell = hand.spell) {
     if (stopped > 0 || stopRest > 0) { buzz(hand, 0.2, 200); return; }
     stopTime();
     buzz(hand, 1, 200);
+    return;
+  }
+  if (spell === 7) { // see the laser part
+    if (laserRest > 0 || lasers.length) { buzz(hand, 0.2, 200); return; }
+    laserRest = LASER.time + LASER_REST / mine().charge;
+    startLaser(LASER, hand);
     return;
   }
   let end = V().copy(from).addScaledVector(way, 7);
@@ -3065,6 +3076,7 @@ function drawIcon(g, n, x, y, s, ink = INK) {
   else if (n === 3) for (let i = 0; i < 6; i++) { g.save(); g.rotate(i * Math.PI / 3); g.lineWidth = 12; line(0, 0, 0, -74); line(-20, -62, 0, -42, 20, -62); g.restore(); } // snowflake
   else if (n === 4) { line(-46, 4, 0, -42, 46, 4); line(-46, -32, 0, -78, 46, -32); line(-46, 62, 46, 62); g.beginPath(); g.arc(0, 28, 15, 0, 7); g.fill(); } // up, up and away
   else if (n === 5) { g.beginPath(); g.moveTo(0, 74); g.bezierCurveTo(-96, 6, -66, -68, -28, -66); g.bezierCurveTo(-8, -64, 0, -46, 0, -38); g.bezierCurveTo(0, -46, 8, -64, 28, -66); g.bezierCurveTo(66, -68, 96, 6, 0, 74); g.fill(); } // heart
+  else if (n === 7) { g.rotate(-0.7); line(-84, 0, -30, 0); g.lineWidth = 13; g.beginPath(); g.ellipse(4, 0, 24, 58, 0, 0, 7); g.stroke(); g.lineWidth = 15; line(4, 0, 84, 0); } // a beam through a hole
   else { g.beginPath(); g.arc(0, 0, 68, 0, 7); g.stroke(); line(0, -38, 0, 0, 28, 18); } // clock
   g.restore();
 }
@@ -3173,6 +3185,13 @@ const COMBOS = [
   { from: [4, 5], name: 'Guardian', kind: 'help', help: 'guard', time: 25, rest: 25, about: 'Saves you once from being beaten' },
   { from: [4, 6], name: 'Black hole', kind: 'zone', r: 6, time: 3.2, tick: 0.2, hit: 2, flags: 0, pull: 4.5, spin: true, dark: true, end: { r: 3, hit: 45, flags: KNOCK }, rest: 12, about: 'Pulls everyone in, then bursts' },
   { from: [5, 6], name: 'Rewind', kind: 'help', help: 'rewind', time: 0.1, rest: 16, about: 'Full health for you and friends' },
+  { from: [0, 7], name: 'Fire beam', kind: 'beam', time: 4, big: 1.1, first: 26, hot: 30, flags: 0, hit: 16, boom: 16, rest: 13, about: 'Explodes wherever it lands' },
+  { from: [1, 7], name: 'Laser fan', kind: 'beam', time: 3, big: 0.8, first: 20, hot: 25, flags: 0, fan: 5, rest: 12, about: 'Five beams at once' },
+  { from: [2, 7], name: 'Railgun', kind: 'beam', time: 0.45, big: 1.6, first: 95, hot: 0, flags: SHOCK, rest: 6, about: 'One huge shot through everyone' },
+  { from: [3, 7], name: 'Freeze ray', kind: 'beam', time: 5, big: 0.9, first: 14, hot: 12, flags: FREEZE, rest: 13, about: 'Freezes everyone it touches' },
+  { from: [4, 7], name: 'Lift beam', kind: 'beam', time: 4, big: 0.9, first: 16, hot: 14, flags: LIFT, rest: 12, about: 'Throws up everyone it touches' },
+  { from: [5, 7], name: 'Healing beam', kind: 'beam', time: 5, big: 1, first: 22, hot: 28, flags: 0, heal: 14, rest: 14, about: 'Heals you while it burns someone' },
+  { from: [6, 7], name: 'Endless laser', kind: 'beam', time: 10, big: 1, first: 26, hot: 45, flags: 0, rest: 22, about: 'A laser that lasts ten seconds' },
   // The same spell in both hands makes a mega version
   { from: [0, 0], name: 'Mega fire', kind: 'ball', r: 2.8, speed: 9, hit: 70, flags: KNOCK, rest: 5, about: 'A giant fireball' },
   { from: [1, 1], name: 'Mega gust', kind: 'ring', r: 6, hit: 10, flags: KNOCK, rest: 5, about: 'Blows everyone away' },
@@ -3181,6 +3200,7 @@ const COMBOS = [
   { from: [4, 4], name: 'Mega lift', kind: 'ring', r: 5.5, hit: 5, flags: LIFT, rest: 6, about: 'Throws everyone into the air' },
   { from: [5, 5], name: 'Mega heal', kind: 'help', help: 'mend', time: 8, rest: 12, about: 'Heals you and friends over time' },
   { from: [6, 6], name: 'Mega time stop', kind: 'stop', rest: 5, about: 'Stops time for ten seconds' },
+  { from: [7, 7], name: 'Mega laser', kind: 'beam', time: 5, big: 1.7, first: 50, hot: 80, flags: 0, rest: 15, about: 'A thick beam that makes huge holes' },
 ];
 const comboOf = (a, b) => COMBOS.findIndex((c) => c.from[0] === Math.min(a, b) && c.from[1] === Math.max(a, b));
 const COMBO_CODE = 100; // combos are sent to friends as 100 and up
@@ -3280,6 +3300,7 @@ function castCombo(n, from, way) {
   }
   comboRest[n] = c.rest / mine().charge;
   for (const h of hands) buzz(h, 1, 180);
+  if (c.kind === 'beam') { startLaser(c, null, n); return; }
   const end = c.kind === 'zone' || c.kind === 'meteor' ? floorSpot(from, way) : c.kind === 'step' ? stepSpot(way, c.r) : V().copy(from).addScaledVector(way, 6);
   if (c.kind === 'chain') { chain(c, from, way, n); return; }
   showCombo(n, from, way, true, end);
@@ -3424,6 +3445,238 @@ function updateCombos(dt, real) {
     s.age += dt;
     s.m.visible = s.age > 0 && s.age < 1.6;
     if (s.m.visible) { const k = s.age < 0.12 ? s.age / 0.12 : s.age > 1.2 ? (1.6 - s.age) / 0.4 : 1; s.m.scale.set(1, Math.max(0.01, k), 1); }
+  }
+}
+
+// ===== LASER, AND THE HOLES IT MAKES =====
+// big: size of the hole, first: damage when it goes in, hot: damage per second after that
+const LASER = { name: 'Laser', from: [7, 7], time: 5, big: 1, first: 26, hot: 45, flags: 0 };
+const LASER_REST = 7, LASER_REACH = 14;
+const PIERCE = 64; // goes straight through shields
+const lasers = [], friendBeams = new Map();
+let laserRest = 0;
+const laserOn = (hand) => lasers.some((l) => !l.hand || l.hand === hand);
+function startLaser(c, hand, combo = -1) { // no hand means it comes from between both hands
+  lasers.push({ c, hand, combo, life: c.time, total: c.time, seen: new Map(), send: 0, hum: 0, boom: 0.2 });
+}
+
+// ----- Drawing beams: a white core inside a coloured glow -----
+const beamShape = new THREE.CylinderGeometry(1, 1, 1, 10), beamBall = new THREE.SphereGeometry(1, 12, 8);
+const beams = Array.from({ length: 16 }, () => {
+  const glow = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false });
+  const b = { core: part(beamShape, new THREE.MeshBasicMaterial({ color: 0xffffff })), glow: part(beamShape, glow()), ball: part(beamBall, glow()), end: part(beamBall, glow()) };
+  for (const k in b) { b[k].visible = false; b[k].frustumCulled = false; }
+  return b;
+});
+let beamsUsed = 0;
+function drawBeam(from, to, way, c, fade) {
+  const b = beams[beamsUsed++];
+  if (!b) return;
+  const wobble = 1 + Math.sin(performance.now() * 0.05) * 0.12, thick = (0.6 + c.big * 0.4) * fade, long = from.distanceTo(to), turn = Q().setFromUnitVectors(UP, way), other = SPELLS[c.from[0]].color;
+  for (const k in b) b[k].visible = true;
+  for (const [m, r] of [[b.core, 0.007], [b.glow, 0.021 * wobble]]) { m.position.copy(from).lerp(to, 0.5); m.quaternion.copy(turn); m.scale.set(r * thick, long, r * thick); }
+  b.glow.material.color.set(other);
+  b.ball.position.copy(from); b.ball.scale.setScalar(0.045 * wobble * thick); b.ball.material.color.set(SPELLS[7].color);
+  b.end.position.copy(to); b.end.scale.setScalar(0.05 * wobble * thick); b.end.material.color.set(other);
+}
+// Walls, the floor and tables stop a beam. People don't
+function beamEnd(from, way) {
+  const p = V().copy(from);
+  for (let d = 0; d < LASER_REACH; d += 0.08) {
+    p.addScaledVector(way, 0.08);
+    if (p.y < 0.02 || Math.abs(p.x) > ARENA || Math.abs(p.z) > ARENA) break;
+    if (tables.some((t) => Math.abs(p.x - t.x) < t.hx && Math.abs(p.z - t.z) < t.hz && p.y < t.height)) break;
+  }
+  return p;
+}
+const beamWays = (c, way) => !c.fan ? [way] : Array.from({ length: c.fan }, (_, i) => V().copy(way).applyQuaternion(Q().setFromAxisAngle(UP, (i - (c.fan - 1) / 2) * 0.17)));
+
+function updateLasers(dt) {
+  laserRest = Math.max(0, laserRest - dt);
+  beamsUsed = 0;
+  for (const b of beams) for (const k in b) b[k].visible = false;
+  for (let i = lasers.length - 1; i >= 0; i--) {
+    const l = lasers[i], { c, hand } = l, both = [myHands.left, myHands.right];
+    l.life -= dt;
+    if (l.life <= 0 || knockedOut > 0 || (hand ? !canCast(hand) : both.some((h) => !canCast(h)))) { lasers.splice(i, 1); continue; }
+    // Follow the hand
+    let way = hand ? pointing(hand) : pointing(both[0]).add(pointing(both[1]));
+    if (way.lengthSq() < 0.2) way.set(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(Q()));
+    way.normalize();
+    const from = hand ? spellSpot(hand) : V().copy(both[0].pos).lerp(both[1].pos, 0.5);
+    if (!renderer.xr.isPresenting) { // on a screen, go where you are looking
+      const look = camera.getWorldDirection(V()), far = beamEnd(eyePos, look);
+      let near = eyePos.distanceTo(far);
+      for (const f of fighters) { const hit = f.state !== 'off' && touchFighter(f, eyePos, far, 0.02); if (hit) near = Math.min(near, hit.point.distanceTo(eyePos)); }
+      way.copy(eyePos).addScaledVector(look, near).sub(from).normalize();
+    }
+    from.addScaledVector(way, 0.1);
+    const fade = Math.min(1, l.life / 0.15, (l.total - l.life) / 0.08 + 0.2);
+    l.hum -= dt; l.send -= dt; l.boom -= dt;
+    if (l.hum <= 0) { l.hum = 0.22; sound('laser', from); for (const h of hand ? [hand] : both) buzz(h, 0.35, 120); }
+    for (const s of l.seen.values()) { s.since += dt; s.tick -= dt; }
+    let first = null, hits = 0;
+    const ways = beamWays(c, way);
+    ways.forEach((w) => {
+      const end = beamEnd(from, w);
+      drawBeam(from, end, w, c, fade);
+      if (dt > 0 && Math.random() < dt * 60 / ways.length) burst(end, Math.random() < 0.5 ? SPELLS[7].color : SPELLS[c.from[0]].color, 2, 1.6);
+      first ??= end;
+      for (const f of fighters) {
+        const hit = f.state !== 'off' && touchFighter(f, from, end, 0.01);
+        if (!hit) continue;
+        hits++;
+        if (first === end || hit.point.distanceTo(from) < first.distanceTo(from)) first = V().copy(hit.point);
+        burnFighter(l, f, hit, w);
+      }
+    });
+    if (c.boom && l.boom <= 0) { l.boom = 0.5; blast({ c, at: first, mine: true }, 1.4, c.boom, KNOCK); }
+    if (c.heal && hits) myHealth = Math.min(100, myHealth + c.heal * dt);
+    if (l.send <= 0 && net.mode !== 'solo') { l.send = 0.06; send({ t: 'cast', k: 7, p: pack(from), v: pack(way), to: pack(beamEnd(from, way)), s: hand ? sign[hand.side] : 0, c: l.combo }); }
+  }
+  // Beams from friends' hands
+  for (const [key, b] of friendBeams) {
+    b.age += dt; b.hum -= dt;
+    if (b.age > 0.3) { friendBeams.delete(key); continue; }
+    const k = 1 - Math.exp(-22 * dt);
+    b.from.lerp(b.toFrom, k); b.way.lerp(b.toWay, k).normalize();
+    if (b.hum <= 0) { b.hum = 0.22; sound('laser', b.from); }
+    for (const w of beamWays(b.c, b.way)) { const end = beamEnd(b.from, w); drawBeam(b.from, end, w, b.c, 1); if (dt > 0 && Math.random() < dt * 25) burst(end, SPELLS[7].color, 2, 1.6); }
+  }
+}
+function hearLaser(from, way, m, id) {
+  const key = id + ':' + (Math.sign(m.s) || 0), c = COMBOS[m.c]?.kind === 'beam' ? COMBOS[m.c] : LASER, b = friendBeams.get(key);
+  if (b) { b.toFrom.copy(from); b.toWay.copy(way); b.c = c; b.age = 0; }
+  else if (friendBeams.size < 9) friendBeams.set(key, { from: V().copy(from), way: V().copy(way), toFrom: from, toWay: way, c, age: 0, hum: 0 });
+}
+function burnFighter(l, f, hit, way) {
+  let s = l.seen.get(f);
+  if (!s) l.seen.set(f, s = { since: 9, tick: 0 });
+  const c = l.c, base = { dir: way, zone: hit.zone, twist: twistSide(hit, way) };
+  // Sweep along someone and you get more than one hole
+  const old = f.holes.some((h) => h?.on && nearLine(h.at, hit.point, way) < 0.09 + h.r);
+  if (!old && s.since > 0.2) {
+    s.since = 0;
+    addHole(f, hit, way, c.big);
+    let flags = c.flags;
+    if (floppy(f)) flags &= ~(LIFT | KNOCK | FREEZE | SHOCK);
+    hurtFighter(f, { ...base, power: 1.3, damage: c.first * mine().spell, flags: flags | PIERCE });
+    s.tick = 0.15;
+  } else if (s.tick <= 0) {
+    s.tick = 0.15;
+    if (c.hot) hurtFighter(f, { ...base, power: 0.6, damage: c.hot * 0.15 * mine().spell, flags: PIERCE });
+    addSpark(V().copy(hit.point).addScaledVector(way, -0.15), V(0, 0.8, 0), new THREE.Color(0x6b625c), 0.5, -0.5); // a wisp of smoke
+  }
+}
+const nearLine = (p, on, way) => { const d = V().subVectors(p, on); return d.addScaledVector(way, -d.dot(way)).length(); };
+
+// ----- Holes: you can really see through them -----
+// The character's own surface is skipped inside each hole, and the inside of the body is a flat dark red.
+const HOLES = 6;
+const HOLE_SIZE = [0.05, 0.034, 0.02, 0.018, 0.02, 0.018, 0.036, 0.026, 0.036, 0.026]; // body, head, arms, legs, in metres
+const shapeOf = (hit) => HIT_SHAPES.findIndex((s) => s[0] === hit.zone && s[1] === hit.ends[0]);
+const holeSize = (n, big) => HOLE_SIZE[n === 1 ? 0 : n === 0 ? 1 : n] * (n > 1 ? Math.min(big, 1.25) : big);
+// Each part of the body has its own middle and direction, so a hole stays put when they move
+function holeFrame(f, n, u) {
+  const [zone, a, b] = HIT_SHAPES[n], j = f.body.j;
+  if (zone === 1) return { at: V().copy(j[J.head]), turn: Q().copy(f.body.head.quaternion) };
+  const at = V().lerpVectors(j[a], j[b], u);
+  if (!zone) return { at, turn: Q().copy(f.body.torsoTurn) };
+  const down = V(0, -1, 0).applyQuaternion(f.body.torsoTurn), along = V().subVectors(j[b], j[a]).normalize();
+  return { at, turn: Q().setFromUnitVectors(down, along).multiply(f.body.torsoTurn) };
+}
+function addHole(f, hit, way, big) {
+  const n = shapeOf(hit);
+  if (n < 0) return;
+  const [, a, b] = HIT_SHAPES[n], j = f.body.j, line = V().subVectors(j[b], j[a]);
+  const u = clamp(V().subVectors(hit.point, j[a]).dot(line) / (line.lengthSq() || 1), 0, 1), { at, turn } = holeFrame(f, n, u), back = turn.invert();
+  const off = V().subVectors(hit.point, at), slot = f.nextHole++ % HOLES, r = holeSize(n, big) * (n === 1 && u > 0.97 ? 0.6 : 1); // necks are thin
+  // Keep it inside the arm, leg or head, so the hole never misses the middle
+  const side = V().copy(off).addScaledVector(way, -off.dot(way)), most = n === 1 ? 0.085 : n === 0 ? 0.05 : 0.012;
+  if (side.length() > most) side.multiplyScalar(most / side.length());
+  const p = side.applyQuaternion(back), v = V().copy(way).applyQuaternion(back);
+  setHole(f, slot, n, u, p, v, r);
+  sound('sizzle', hit.point);
+  burst(hit.point, 0xffb27a, 10, 2);
+  spray(V().copy(hit.point).addScaledVector(way, 0.12), way, 7, 1.8);
+  const m = { t: 'hole', e: f.id, n: slot, h: n, u: r3(u), p: pack(p), v: pack(v), r: r3(r) };
+  if (net.mode === 'host') tellAll(m); else send(m);
+}
+function setHole(f, slot, n, u, off, way, r) {
+  const h = f.holes[slot] ??= { at: V(), way: V(), off: V(), turned: V() };
+  h.on = true; h.n = n; h.u = u; h.r = r; h.age = 0;
+  h.off.copy(off); h.turned.copy(way);
+  placeHole(f, h);
+}
+function placeHole(f, h) {
+  const { at, turn } = holeFrame(f, h.n, h.u);
+  h.at.copy(h.off).applyQuaternion(turn).add(at);
+  h.way.copy(h.turned).applyQuaternion(turn);
+}
+function hearHole(m) {
+  const f = fighters[m.e], p = vec(m.p), v = vec(m.v);
+  if (!f || !p || !v || p.length() > 0.3 || v.length() < 0.5 || !HIT_SHAPES[m.h] || !Number.isInteger(m.n) || m.n < 0 || m.n >= HOLES || !(m.u >= 0 && m.u <= 1) || !(m.r > 0 && m.r < 0.13)) return false;
+  setHole(f, m.n, m.h, m.u, p, v.normalize(), m.r);
+  sound('sizzle', f.neck);
+  return true;
+}
+const clearHoles = (f) => { for (const h of f.holes) if (h) h.on = false; };
+function holedSkin(body) {
+  if (body.holed) return body.holed;
+  const uniforms = { holeN: { value: 0 }, holeA: { value: new Float32Array(HOLES * 4) }, holeB: { value: new Float32Array(HOLES * 4) }, holeL: { value: new Float32Array(HOLES) }, holeIn: { value: new Float32Array([0.21, 0.09, 0.08]) } };
+  const material = toon({ vertexColors: true, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'varying vec3 vHole;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvHole = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = `varying vec3 vHole;
+uniform int holeN; uniform vec4 holeA[6]; uniform vec4 holeB[6]; uniform float holeL[6]; uniform vec3 holeIn;
+` + shader.fragmentShader.replace('void main() {', `void main() {
+  float rim = 0.0, heat = 0.0, nearest = 1.0;
+  for (int i = 0; i < 6; i++) {
+    if (i >= holeN) break;
+    vec3 d = vHole - holeA[i].xyz;
+    float along = dot(d, holeB[i].xyz);
+    if (abs(along) > holeL[i]) continue;
+    float gap = length(d - along * holeB[i].xyz) - holeA[i].w;
+    if (gap < 0.0) discard;
+    nearest = min(nearest, gap);
+    float near = 1.0 - smoothstep(0.004, 0.013, gap);
+    if (near > rim) { rim = near; heat = holeB[i].w; }
+  }
+  if (!gl_FrontFacing && nearest > 0.055) discard;
+`).replace('#include <dithering_fragment>', `#include <dithering_fragment>
+  if (!gl_FrontFacing) gl_FragColor.rgb = holeIn;
+  else gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(0.17, 0.09, 0.08), vec3(1.0, 0.55, 0.15), heat), rim);`);
+  };
+  return body.holed = { material, uniforms, plain: body.skin.material };
+}
+const wearPlain = (body) => { if (body.holed) body.skin.material = body.holed.plain; };
+let warmUp = 0, warmBody = null; // gets the hole drawing ready while you charge, so the first hit does not stutter
+function readyHoles() { if (warmUp === 0) { warmUp = 3; warmBody = me; } }
+function updateHoles(dt) {
+  if (warmUp > 1 && warmBody) { warmUp--; warmBody.skin.material = warmUp > 1 ? holedSkin(warmBody).material : holedSkin(warmBody).plain; }
+  for (const f of fighters) {
+    let n = 0;
+    if (f.state !== 'off') for (const h of f.holes) {
+      if (!h?.on) continue;
+      h.age += dt;
+      if (!f.id && h.age > 8) { h.on = false; continue; } // the training partner gets better again
+      const limb = LIMBS[HIT_SHAPES[h.n][0]];
+      if (limb && f.body.cut & (h.n > 1 && h.n % 2 === 0 ? limb.bit * 16 : limb.bit)) { h.on = false; continue; }
+      const { uniforms: u } = holedSkin(f.body);
+      placeHole(f, h);
+      const open = Math.min(1, h.age / 0.16) * (f.id ? 1 : clamp((8 - h.age) / 0.4, 0, 1));
+      u.holeA.value.set([h.at.x, h.at.y, h.at.z, h.r * open], n * 4);
+      u.holeB.value.set([h.way.x, h.way.y, h.way.z, clamp(1 - (h.age - 0.6) / 2.4, 0, 1)], n * 4);
+      u.holeL.value[n] = h.n === 1 ? 0.21 * (f.type.look?.big ?? 1) : h.n === 0 ? 0.24 : 0.12;
+      u.holeN.value = ++n;
+    }
+    if (f.holedBody && (!n || f.holedBody !== f.body)) { wearPlain(f.holedBody); f.holedBody = null; }
+    if (n) {
+      f.holedBody = f.body;
+      f.body.holed.uniforms.holeIn.value.set(rules.spray ? [0.21, 0.09, 0.08] : [0.2, 0.17, 0.16]);
+      f.body.skin.material = f.body.holed.material;
+    }
   }
 }
 
@@ -3572,7 +3825,7 @@ function makeFighter(id, type) {
   const f = { id, typeId: -1, type: { name: 'Partner', style: 'melee', reach: 1, hurt: 0, windup: 1, poise: 1.1 }, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
     neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, draw: 0,
-    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0 };
+    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0, holes: [], nextHole: 0 };
   if (type < 0) f.body = makeCharacter(PERSON_LOOK, true); else setType(f, type);
   return f;
 }
@@ -3602,6 +3855,7 @@ function placeFighter(f, x, z, yaw, state) {
   f.guard = f.shield ? 60 : 0;
   f.combo = 0; f.waiting = [];
   for (const w of f.wounds) if (w) w.on = false;
+  clearHoles(f);
   f.body.cut = 0; f.body.blend = 0;
   f.body.feet.left.ready = f.body.feet.right.ready = false;
   f.body.lastHip = null;
@@ -3689,7 +3943,7 @@ function applyHit(f, hit) {
   if (f.state === 'off') return;
   if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
   // A shield stops hits from the front, but not kicks, legs or anything from behind
-  if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT)) && ['walk', 'windup', 'recover'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
+  if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT | PIERCE)) && ['walk', 'windup', 'recover'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
     f.guard -= damage;
     const at = V(0, 0, -0.35).applyQuaternion(yawTurn(f.yaw)).add(f.neck).add(V(0, -0.2, 0));
     effect('block', at);
@@ -4210,6 +4464,7 @@ function updateSpellHand(hand, trigger, dt) {
   const orb = hand.orb;
   hand.trigger = trigger;
   if (trigger <= 0.5) hand.spent = false;
+  if (laserOn(hand)) { hand.charge = 0; hand.spent = trigger > 0.5; orb.visible = hand.badge.visible = false; return; }
   if (fusion) { orb.visible = hand.badge.visible = false; return; } // see updateFusion
   if (trigger > 0.5 && !hand.spent && !hand.reading && !hand.hold && canCast(hand) && (!hand.wasGripping || hand.held) && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55 * mine().charge);
   else if (hand.charge > 0) {
@@ -4218,6 +4473,7 @@ function updateSpellHand(hand, trigger, dt) {
   }
   orb.visible = hand.charge > 0.05;
   hand.badge.visible = orb.visible;
+  if (orb.visible && hand.spell === 7) readyHoles();
   if (!orb.visible) return;
   orb.position.copy(hand.held ? spellSpot(hand) : V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos));
   orb.scale.setScalar(hand.charge * (1 + Math.sin(performance.now() * 0.02) * 0.08));
@@ -4424,7 +4680,7 @@ function hostHears(id, m) {
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
-    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 63 }); sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
+    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127 }); if (!(m.f & PIERCE)) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
   else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
@@ -4432,6 +4688,7 @@ function hostHears(id, m) {
   } else if (m.t === 'free' && e && SIDES.includes(m.side)) { if (!Number.isInteger(m.item)) dropCarried(id, m.side, vec(m.v)); dropHold(e, id, m.side, Number.isInteger(m.item) ? m.item : null, vec(m.v) && vec(m.v).length() < 12 ? vec(m.v) : null); }
   else if (m.t === 'sever' && e && LIMBS[m.z] && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) { const v = vec(m.v); sever(e, m.z, v ? v.normalize() : V(0, 0, 1)); }
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
+  else if (m.t === 'hole' && e) { if (hearHole(m)) tellAll(m, id); }
   else if (m.t === 'rule') useRule(m.a);
   else if (m.t === 'stop') stopTime(m.l === 10 ? 10 : STOP_TIME);
   else if (m.t === 'lift' && flipTables[m.i] && Number.isFinite(m.a)) { const t = flipTables[m.i]; t.lift = clamp(m.a, 0, TIPPED); t.lifted = 0.25; if (t.angle < 0.05) t.dir = m.d < 0 ? -1 : 1; }
@@ -4439,7 +4696,7 @@ function hostHears(id, m) {
   else if (m.t === 'wave' && mapNumber > 0) { gongSwing = 1; sound('gong', GONG); gongRung(); }
   else if (m.t === 'reset') resetObjects();
   else if (m.t === 'gust') { const p = vec(m.p), v = vec(m.v); if (p && v) blowObjects(p, v.normalize()); }
-  else if (m.t === 'cast') { hearCast(m); tellAll({ t: 'cast', k: m.k, p: m.p, v: m.v, to: m.to, by: id }, id); }
+  else if (m.t === 'cast') { hearCast(m, id); tellAll({ t: 'cast', k: m.k, p: m.p, v: m.v, to: m.to, by: id, ...(m.k === 7 ? { s: m.s, c: m.c } : {}) }, id); }
 }
 function hearMark(m) {
   const f = fighters[m.e], p = vec(m.p), v = vec(m.v);
@@ -4447,9 +4704,10 @@ function hearMark(m) {
   setWound(f, m.n, m.j, p, v.normalize(), m.l);
   return true;
 }
-function hearCast(m) {
+function hearCast(m, id = m.by ?? 0) {
   const p = vec(m.p), v = vec(m.v), end = vec(m.to);
-  if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && SPELLS[m.k]) launch(m.k, p, v.normalize(), false, end);
+  if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && m.k === 7) hearLaser(p, v.normalize(), m, id);
+  else if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && SPELLS[m.k]) launch(m.k, p, v.normalize(), false, end);
   else if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && COMBOS[m.k - COMBO_CODE]) showCombo(m.k - COMBO_CODE, p, v.normalize(), false, end);
 }
 function clientHears(m) {
@@ -4470,6 +4728,7 @@ function clientHears(m) {
     for (const id of [...friends.keys()]) if (!here.has(id)) removeFriend(id);
   } else if (m.t === 'cast') { if (m.by !== net.id) hearCast(m); }
   else if (m.t === 'mark') hearMark(m);
+  else if (m.t === 'hole') hearHole(m);
   else if (m.t === 'fx') { const p = vec(m.p); if (p) effect(m.k, p); }
   else if (m.t === 'shot') { const p = vec(m.p), v = vec(m.v); if (p && v && v.length() > 0.1 && Number.isFinite(m.h)) shoot(m.k ? 1 : 0, p, v.normalize(), clamp(m.h, 0, 2)); }
   else if (m.t === 's') {
@@ -4504,7 +4763,7 @@ function clientHears(m) {
       const f = fighters[i];
       if (!f || !numbers(x, 1)) return;
       const state = STATES[x[0]] || 'off';
-      if (state === 'off') { for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
+      if (state === 'off') { clearHoles(f); for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
       if (!numbers(x, 15)) return;
       if (i && x[14] !== f.typeId && kits[x[14]]) { setType(f, x[14]); f.state = 'off'; }
       const limp = ['rag', 'down', 'ko'].includes(state);
@@ -4815,7 +5074,7 @@ addEventListener('keydown', (e) => {
   if (typing()) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-7]$/.test(e.code)) chooseSpell(Number(e.code[5]) - 1);
+  if (/^Digit[1-8]$/.test(e.code)) chooseSpell(Number(e.code[5]) - 1);
   KEYS[e.code]?.();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -4938,7 +5197,7 @@ function updateText(dt) {
   const names = [myName, ...[...friends.values()].map((f) => f.name)].join(', ');
   drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Hold trigger with an empty hand: make a spell', 'Bring two spells together to mix them', 'Hold B or Y: spell wheel   Left stick click: kick']);
   help.textContent = news + (net.mode === 'solo' ? '' : ' · Room ' + net.code);
-  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-7 spells, tap the book';
+  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-8 spells, tap the book';
 }
 function update(dt) {
   if (renderer.xr.isPresenting) updateVR(dt);
@@ -4960,6 +5219,8 @@ function update(dt) {
   updateTables(world);
   followStuck();
   updateWounds();
+  updateLasers(dt);
+  updateHoles(dt);
   updateBolts(world);
   updateCombos(world, dt);
   updatePieces(world);
