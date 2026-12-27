@@ -98,7 +98,7 @@ const ENEMY_DAMAGE = 14;    // health lost per hit. You have 100
 const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
-const GAME_VERSION = 13;     // everyone in a room needs the same version
+const GAME_VERSION = 14;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -1724,6 +1724,41 @@ const MAPS = [
     ringOf(9, 32, 40, (x, z, a, i) => { const y = 4 + random() * 9, s = 2.4 + random() * 2.4; put(loft([[-s * 1.5, 0.05], [-s * 0.7, s * 0.5], [-0.3, s], [0, s * 0.98], [0.02, 0.05]], 10), 0x9a8a72, x, y, z); put(loft([[-0.12, s * 1.02], [0.16, s * 0.94], [0.18, 0.05]], 10), 0x7fbf5f, x, y, z); if (i % 2) { put(loft([[0, 0.3], [1.8, 0.16]], 7), 0x5b4330, x, y, z); lump(0xf0a0c0, x, y + 2.4, z, 1.5, 1.1); } });
     for (let i = 0; i < 10; i++) { const a = i / 10 * 6.28; puff(Math.sin(a) * 40, 15 + (i % 3) * 5, Math.cos(a) * 40, 3 + random() * 2); }
   } },
+  { name: 'Titan Quarry', boss: 'golem', sky: 0xd9c7a0, near: 24, far: 80, up: 0xfff3d8, down: 0x8a7656, ambient: 2, sun: 0xffe6b0, power: 1.7, ground: 0xb8a37c, air: 'dust', noise: 'yard', make() {
+    for (let x = -ARENA; x < ARENA - 0.01; x += 2.5) for (let z = -ARENA; z < ARENA - 0.01; z += 2.5) block(random() < 0.35 ? 0xa8946f : 0xbda982, 2.44, 0.06, 2.44, x + 1.25, -0.035, z + 1.25);
+    // A huge circle of carved stone where the golem sleeps
+    for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2, r = 3.7, b = block(i % 2 ? 0x8a8070 : 0x9c927e, 0.74, 0.03, 0.5, Math.sin(a) * r, 0.003, -7.3 + Math.cos(a) * r); b.rotation.y = a; if (i % 4 === 0) glowBlock(0xffb43a, 0.12, 0.012, 0.3, Math.sin(a) * r, 0.024, -7.3 + Math.cos(a) * r); }
+    // Cliffs cut into steps
+    for (let k = 0; k < 4; k++) alongSides(2.6, 1.35 + k * 2.1, (x, z, a) => { const h = 2.6 + k * 2.3 + random() * 0.7; if (!k && nearGate(x, z, 1.7)) return; block([0xb39a6e, 0xa58d63, 0xbfa87c, 0xab946a][k], a ? 2.75 : 2.3, h, a ? 2.3 : 2.75, x, h / 2, z); if (random() < 0.3) block(0x7f9450, a ? 2.3 : 1.8, 0.1, a ? 1.8 : 2.3, x, h + 0.03, z); });
+    for (const s of [-1, 1]) for (const t of [-1, 1]) for (let k = 0; k < 3; k++) block(0xa58d63, 5, 5.5 + k * 1.8, 5, s * (ARENA + 2.6 + k * 1.6), 2.7 + k * 0.9, t * (ARENA + 2.6 + k * 1.6));
+    for (const [x, z] of EDGE) gate(x, z, 0x8f7c58);
+    // Great blocks to hide behind
+    for (const [x, z, h, turn] of [[-8.6, -4.4, 2.5, 0], [8.6, -4.4, 2.5, 0], [-8.4, 7.6, 2.2, 0], [8.4, 7.6, 2.6, 0], [-3.6, 9.6, 2.1, 0], [3.8, 9.8, 2.1, 0]]) { block(0xc9b48c, 1.7, h, 1.3, x, h / 2, z); block(0x9c8862, 1.78, 0.12, 1.38, x, h * 0.4, z); block(0x9c8862, 1.78, 0.12, 1.38, x, h * 0.8, z); solidBox(x, z, 0.88, 0.68, h); }
+    for (const [x, z] of [[-11.2, -11], [11.2, -11.2], [-11.4, 11.2], [11.3, 11.4]]) crystals(x, z, 0xffb43a, 6, 1.5);
+    // Wooden cranes on the cliffs
+    for (const s of [-1, 1]) { const x = s * 15.5, z = -9; block(0x6d4a30, 0.4, 8, 0.4, x, 8, z); const arm = block(0x7a5334, 7, 0.32, 0.32, x - s * 2.4, 11.6, z); arm.rotation.z = s * 0.18; block(0xd9c9a0, 0.05, 4.6, 0.05, x - s * 5.4, 8.8, z); block(0xc9b48c, 1.3, 1, 1.1, x - s * 5.4, 6.1, z); }
+    for (const x of [-4.4, 4.4]) lantern(x, -11.2, 2.4);
+    barrel(-10.9, 2.6); crate(10.8, 0, 2.2, 0.9, 0.3); crate(11.4, 0, 3.2, 0.7);
+  } },
+  { name: "Dragon's Roost", boss: 'dragon', sky: 0x5a2a2e, near: 16, far: 66, up: 0xffc9a0, down: 0x7a3a34, ambient: 2, sun: 0xffa060, power: 1.6, ground: 0x4a3a3a, air: 'embers', noise: 'wind', fire: 0xff8a2a, make() {
+    for (let i = 0; i < 110; i++) { const s = put(loft([[0, 1], [0.02, 0.8], [0.035, 0.4], [0.04, 0.02]], 8), [0x5a4745, 0x524040, 0x64504c][i % 3], (random() - 0.5) * 24, -0.032, (random() - 0.5) * 24); s.scale.set(0.6 + random() * 1.3, 0.8, 0.6 + random() * 1.3); }
+    alongSides(1.5, 0.9, (x, z) => { if (nearGate(x, z, 1.7)) return; if (z < 0 && Math.abs(x) < 3.4) return; boulder(x + (random() - 0.5) * 0.6, z + (random() - 0.5) * 0.6, 0.9 + random() * 0.6, 1.4 + random() * 2.8, 0x5b4644, (random() - 0.5) * 0.2); });
+    for (const [x, z] of EDGE) gate(x, z, 0x6a5450);
+    // The nest: a heap of gold, eggs and old bones
+    for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2, r = 3.9 + random() * 0.5, x = Math.sin(a) * r, z = -8 + Math.cos(a) * r; if (z < -ARENA + 0.4) continue; const l = put(new THREE.CylinderGeometry(0.07, 0.1, 1.5, 6), i % 2 ? 0x4b3524 : 0x5d4530, x, 0.09 + (i % 3) * 0.07, z); l.rotation.order = 'YXZ'; l.rotation.set(Math.PI / 2, a + Math.PI / 2 + (random() - 0.5) * 0.7, 0); }
+    for (const [x, z, s] of [[-3.4, -11.3, 1.5], [3.5, -11.2, 1.7], [-1.8, -11.9, 1.1], [1.9, -11.8, 1.1]]) { lump(0xd9a93a, x, 0, z, s, s * 0.42); for (let i = 0; i < 26; i++) { const a = random() * 7, r = random() * s * 0.95, c = put(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 9), i % 3 ? 0xffcf4a : 0xe0a52e, x + Math.sin(a) * r, s * 0.42 * Math.sqrt(Math.max(0, 1 - r * r / s / s)) + 0.02, z + Math.cos(a) * r); c.rotation.set(random() - 0.5, 0, random() - 0.5); } glowBall([0xff4a5a, 0x4ad0ff, 0x6aff8a][Math.floor(random() * 3)], x + 0.3, s * 0.4 + 0.05, z + 0.4, 0.09); solidBox(x, z, s * 0.75, s * 0.6, 0.6); }
+    for (const [x, z] of [[-4.9, -9.9], [-5.3, -9.2], [4.9, -9.8]]) { const e = put(loft([[0, 0.02], [0.08, 0.2], [0.28, 0.29], [0.52, 0.22], [0.7, 0.02]], 14), 0x9fc7b4, x, 0, z); e.rotation.z = (random() - 0.5) * 0.3; for (let i = 0; i < 5; i++) lump(0x4a7a70, x + Math.sin(i * 2.4) * 0.24, 0.2 + i * 0.07, z + Math.cos(i * 2.4) * 0.24, 0.05, 0.06); solidBox(x, z, 0.26, 0.26, 0.6); }
+    // Ribs of something even bigger
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) for (let k = 0; k < 6; k++) { const u = k / 6, x = s * 11.2 - s * Math.sin(u * 2) * 1.7, y = Math.sin(u * 1.7) * 3; const r = put(new THREE.CylinderGeometry(0.1 - u * 0.05, 0.13 - u * 0.05, 0.72, 7), 0xe0d6be, x, y + 0.2, 6.4 + i * 1.15); r.rotation.z = s * (0.15 + u * 1.5); }
+    // Tall rocks to hide behind when it breathes fire
+    for (const [x, z, h] of [[-8.4, -4.2, 3.4], [8.4, -4.2, 3.2], [-8.2, 7.4, 2.9], [8.2, 7.8, 3.4], [-3.4, 9.8, 2.8], [3.6, 9.6, 3]]) { boulder(x, z, 0.95, h, 0x6a5350); solidBox(x, z, 0.78, 0.78, h); }
+    // Rivers of lava, and the smoking mountain
+    for (const s of [-1, 1]) for (let i = 0; i < 12; i++) glowBlock(new THREE.Color(0xff6a1c).multiplyScalar(0.8 + random() * 0.4), 3.4, 0.05, 3.2, s * (ARENA + 7 + Math.sin(i * 0.8) * 1.6), 0, -20 + i * 3.6);
+    put(loft([[0, 26], [9, 15], [17, 6.4], [19, 5.4], [18.4, 4]], 14), 0x4a3838, 0, -1, -50); glowBall(0xffa03a, 0, 17.4, -50, 4.6, 0.3); for (let i = 0; i < 9; i++) { const t = random() * 5; for (let k = 0; k < 4; k++) glowBlock(0xff7a2a, 0.5 - k * 0.08, 3.4, 0.3, (t - 2.5) * (2 + k * 0.9) + Math.sin(k + i) * 0.5, 16 - k * 3.6, -50 + 6.6 + k * 3.7).rotation.x = -0.75; }
+    for (let i = 0; i < 6; i++) puff(-2 + i * 1.6, 21 + i * 2.6, -50 - i, 2.6 + i * 0.7, 0x6a4a4a);
+    ringOf(26, ARENA + 12, ARENA + 24, (x, z) => { if (z < -20 && Math.abs(x) < 20) return; boulder(x, z, 2 + random() * 2, 5 + random() * 9, 0x503c3c, (random() - 0.5) * 0.25); });
+    for (const x of [-4.6, 4.6]) { put(loft([[0, 0.1], [0.6, 0.08], [0.7, 0.3], [0.85, 0.36], [0.84, 0.02]], 12), 0x3a2f2f, x, 0, 6.6); flame(x, 1, 6.6, 2.6); solidBox(x, 6.6, 0.3, 0.3, 0.9); }
+  } },
 ];
 for (const m of MAPS) Object.assign(m, { gates: EDGE, solids: [], glow: [], group: null });
 function readyMap(m) {
@@ -1774,6 +1809,8 @@ function showMap(n) {
   mapNumber = n;
   map = MAPS[n];
   readyMap(map);
+  clearSpots();
+  if (map.boss) readyBoss(map.boss);
   MAPS.forEach((m, i) => { if (m.group) m.group.visible = i === n; });
   tables.length = 0;
   tables.push(...furniture.solids, ...map.solids);
@@ -2100,7 +2137,7 @@ function bookButtons() {
   LEVELS.forEach((l, i) => add(50 + i * 163, 470, 153, 66, l.name, rules.level === i, { level: i }));
   add(50, 590, 235, 66, 'Enemies: ' + (rules.fight ? 'fight' : 'calm'), rules.fight, { fight: !rules.fight });
   add(295, 590, 235, 66, 'Red spray: ' + (rules.spray ? 'on' : 'off'), rules.spray, { spray: !rules.spray });
-  for (let n = 1; n < MAPS.length; n++) add(n % 2 ? 622 : 867, 104 + ((n - 1) >> 1) * 64, 235, 57, MAPS[n].name, rules.map === n, { map: n });
+  for (let n = 1; n < MAPS.length; n++) add(n % 2 ? 622 : 867, 102 + ((n - 1) >> 1) * 54, 235, 48, MAPS[n].name, rules.map === n, { map: n });
   const away = mapNumber !== rules.map;
   add(622, 430, 480, 100, travel > 0 ? 'Leaving in ' + Math.ceil(travel) + '… (stop)' : away ? 'Start' : rules.sandbox ? 'Bring in enemies' : waveOn || nextWave > 0 ? 'Stop waves' : 'Start waves', true, 'start', true);
   add(622, 580, 235, 72, 'Clear yard', false, 'clear');
@@ -2381,6 +2418,8 @@ const STRETCH = 0.15;      // how far a body can be stretched, in metres, before
 const STRETCH_TIME = 0.14; // how long it holds on at full stretch, in seconds
 const SLIP = 0.05;         // how far you can wiggle a stuck blade before it starts to cut
 const CUT_SPEED = 0.9;     // how fast a stuck blade can cut sideways, in metres per second
+const THICK = { body: 0.2, head: 0.17, limb: 0.09 }; // how far until a blade comes out of the back, in metres
+const STICK = 0.018;       // how hard it is to get a stuck blade moving
 const CUT_LIMIT = { body: 0.15, head: 0.08, limb: 0.065 }; // sideways distance until it comes out of the side
 
 // What comes off when you pull too hard on each joint (see LIMBS)
@@ -2454,7 +2493,29 @@ function lockStab(hand, dt) {
   const reach = spec.blade[1] - spec.grip;
   const handle = stabSpot(s).addScaledVector(axis, s.depth - reach);
   const gap = want.sub(handle), along = gap.dot(axis), side = gap.addScaledVector(axis, -along), pull = side.length();
-  s.depth = Math.min(s.depth + clamp(along, -5 * dt, 5 * dt), spec.blade[1] - spec.blade[0] - 0.02);
+  // The body holds on to the blade: small movements do nothing, and it is slower to push in than to pull out
+  const thick = THICK[s.zone ? s.zone === 1 ? 'head' : 'limb' : 'body'] * (f.type.look?.big ?? 1), tight = f.type.look?.plate && !s.zone ? 0.6 : 1;
+  const push = Math.abs(along) < STICK ? 0 : along - Math.sign(along) * STICK, rate = (along > 0 ? (s.depth < 0.07 ? 4.5 : s.through ? 3.4 : 2.2) * tight : 3.4) * dt;
+  s.depth = Math.min(s.depth + clamp(push, -rate, rate), spec.blade[1] - spec.blade[0] - 0.02);
+  s.deepest ??= s.depth;
+  if (s.depth > s.deepest + 0.045) { // every bit deeper does more damage
+    s.deepest = s.depth;
+    hurtFighter(f, { dir: axis, power: 0.6, zone: s.zone, damage: spec.damage * 0.17 * strength(spec) });
+    spray(stabSpot(s), V().copy(axis).multiplyScalar(-1).add(V(0, 0.3, 0)), 3, 1.5); buzz(hand, 0.5, 35);
+  }
+  if (!s.through && s.depth > thick + 0.04) { // the point comes out of the other side
+    s.through = true;
+    const out = stabSpot(s).addScaledVector(axis, thick), way = V(0, 1, 0).addScaledVector(axis, -axis.y).applyQuaternion(Q().copy(frame).invert());
+    if (way.lengthSq() < 0.01) way.set(1, 0, 0);
+    shareWound(f, f.nextWound++ % WOUNDS, s.part, out.clone().sub(f.body.j[s.part]).applyQuaternion(Q().copy(frame).invert()), way.normalize(), 0.05);
+    spray(out, axis, 14, 3); sound('slice', out); buzz(hand, 1, 90);
+    hurtFighter(f, { dir: axis, power: 1, zone: s.zone, damage: 10 * strength(spec) });
+  }
+  // Twisting the weapon makes it worse
+  const rel = Q().copy(quat).invert().multiply(o.mesh.quaternion); let angle = 2 * Math.atan2(rel.y, rel.w);
+  if (angle > Math.PI) angle -= Math.PI * 2; else if (angle < -Math.PI) angle += Math.PI * 2;
+  s.turned ??= angle;
+  if (Math.abs(angle - s.turned) > 0.6 && s.time > 0.15) { s.turned = angle; hurtFighter(f, { dir: axis, power: 0.7, zone: s.zone, damage: 8 * strength(spec) }); spray(stabSpot(s), V().copy(axis).multiplyScalar(-1), 6, 1.8); sound('slice', stabSpot(s)); buzz(hand, 0.8, 60); }
   if (s.depth < -0.01 && s.time > 0.08) { releaseStab(hand); return; }
   if (Math.hypot(pull, along) > 1.3) { releaseStab(hand); hand.arriving = true; return; }
   if (pull > SLIP && dt > 0) {
@@ -2532,6 +2593,7 @@ function setWound(f, slot, part, off, way, long) {
   w.off.copy(off);
   w.turn.setFromUnitVectors(V(1, 0, 0), way);
   w.mesh.scale.set(long / 2, 0.0065 + Math.min(0.006, long * 0.05), 0.0065);
+  bleed(f, 'w' + slot, () => w.on && !partGone(f, w.part) ? V().copy(w.off).applyQuaternion(f.body.torsoTurn).add(f.body.j[w.part]) : null, 5 + long * 25);
 }
 function shareWound(f, slot, part, off, way, long) {
   setWound(f, slot, part, off, way, long);
@@ -2559,6 +2621,128 @@ function updateWounds() {
     if (!w.mesh.visible) continue;
     w.mesh.position.copy(w.off).applyQuaternion(f.body.torsoTurn).add(f.body.j[w.part]);
     w.mesh.quaternion.copy(f.body.torsoTurn).multiply(w.turn);
+  }
+}
+
+// ===== BLEEDING =====
+// Every wound drips for a while and leaves small spots on the floor. "Red spray: off" in the book turns it all off.
+const bleeders = [];
+const BLEED_COST = 1.1; // health an enemy loses each second for every open wound
+// where() gives the spot that is bleeding, or nothing once it is gone
+function bleed(f, key, where, life, color = 0xb3141b) {
+  const old = bleeders.find((b) => b.f === f && b.key === key);
+  if (old) { old.life = Math.max(old.life, life); old.where = where; return; }
+  if (bleeders.length > 40) bleeders.shift();
+  bleeders.push({ f, key, where, life, total: life, next: 0, drops: 0, color });
+}
+const SPOTS = 80, SPOT_SIDES = 9;
+const spots = Array.from({ length: SPOTS }, () => ({ x: 0, y: 0, z: 0, size: 0, grow: 0, life: 0 }));
+const spotGeometry = new THREE.BufferGeometry(), spotPos = new Float32Array(SPOTS * (SPOT_SIDES + 1) * 3), spotCol = new Float32Array(spotPos.length);
+{
+  const index = [], normals = new Float32Array(spotPos.length);
+  for (let i = 0; i < SPOTS; i++) for (let k = 0; k < SPOT_SIDES; k++) { const m = i * (SPOT_SIDES + 1); index.push(m, m + 1 + k, m + 1 + (k + 1) % SPOT_SIDES); }
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  spotGeometry.setAttribute('position', new THREE.BufferAttribute(spotPos, 3));
+  spotGeometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  spotGeometry.setAttribute('color', new THREE.BufferAttribute(spotCol, 3));
+  spotGeometry.setIndex(index);
+}
+const spotMesh = part(spotGeometry, new THREE.MeshBasicMaterial({ vertexColors: true }));
+spotMesh.frustumCulled = false;
+let nextSpot = 0, spotRest = 0, spotsLeft = 0;
+function addSpot(x, z, size, color = 0x8f1016) {
+  let y = 0.006;
+  for (const t of tables) if (Math.abs(x - t.x) < t.hx && Math.abs(z - t.z) < t.hz) { if (t.height > 1) return; y = t.height + 0.006; }
+  // Drops that land on an old spot make it bigger
+  const same = spots.find((s) => s.life > 0 && Math.hypot(s.x - x, s.z - z) < s.size * 0.8);
+  if (same) { same.size = Math.min(0.15, same.size + size * 0.22); same.life = Math.max(same.life, 14); return; }
+  const n = nextSpot++ % SPOTS, c = new THREE.Color(color).multiplyScalar(0.85 + Math.random() * 0.3);
+  Object.assign(spots[n], { x, y: y + n * 0.00004, z, size, grow: 0, life: 16, turn: Math.random() * 7 });
+  for (let k = 0; k <= SPOT_SIDES; k++) spotCol.set([c.r, c.g, c.b], (n * (SPOT_SIDES + 1) + k) * 3);
+  spotGeometry.attributes.color.needsUpdate = true;
+}
+function clearSpots() { for (const s of spots) s.life = 0; bleeders.length = 0; }
+function drip(at, push, color) {
+  addSpark(at, V((Math.random() - 0.5) * 0.35, -0.1 + Math.random() * 0.3, (Math.random() - 0.5) * 0.35).add(push), new THREE.Color(color), Math.min(0.7, Math.sqrt(Math.max(0.02, at.y) / 4.5)), 9);
+}
+function updateBleeding(dt, real) {
+  for (let i = bleeders.length - 1; i >= 0; i--) {
+    const b = bleeders[i], at = b.f.state === 'off' ? null : b.where();
+    b.life -= dt;
+    if (b.life <= 0 || !at) { bleeders.splice(i, 1); continue; }
+    // Enemies slowly weaken while they bleed
+    if (dt > 0 && !b.f.boss && net.mode !== 'client' && alive(b.f)) {
+      b.f.health -= BLEED_COST * dt;
+      if (b.f.health <= 0) { dropWeapon(b.f); goLimp(b.f, 'down', V()); enter(b.f, 'down'); }
+    }
+    b.next -= dt;
+    if (b.next > 0 || dt <= 0 || !rules.spray) continue;
+    const fresh = b.life / b.total;
+    b.next = 0.05 + (1 - fresh) * 0.3;
+    drip(at, V(), b.color);
+    if (b.drops++ % 4 === 0) addSpot(at.x + (Math.random() - 0.5) * 0.16, at.z + (Math.random() - 0.5) * 0.16, 0.018 + Math.random() * 0.03 * (0.4 + fresh), b.color);
+  }
+  spotRest -= real;
+  if (spotRest > 0) return;
+  spotRest = 0.08;
+  let left = 0;
+  spots.forEach((s, i) => {
+    if (s.life > 0) { s.life -= 0.08; left++; s.grow = Math.min(1, s.grow + 0.3); }
+    const r = s.life > 0 && rules.spray ? s.size * s.grow * Math.min(1, s.life / 3) : 0, m = i * (SPOT_SIDES + 1) * 3;
+    spotPos.set([s.x, s.y, s.z], m);
+    for (let k = 0; k < SPOT_SIDES; k++) { const a = (s.turn || 0) + k / SPOT_SIDES * Math.PI * 2, q = r * (0.8 + 0.2 * Math.sin(k * 2.3 + (s.turn || 0) * 5)); spotPos.set([s.x + Math.sin(a) * q, s.y, s.z + Math.cos(a) * q], m + 3 + k * 3); }
+  });
+  if (left || spotsLeft) spotGeometry.attributes.position.needsUpdate = true;
+  spotsLeft = left;
+}
+// A few drops from a punch, a kick or a spell, where there is no cut
+function fewDrops(at) {
+  if (!rules.spray) return;
+  for (let i = 0; i < 5; i++) drip(at, V((Math.random() - 0.5) * 1.6, 0.9, (Math.random() - 0.5) * 1.6), 0xb3141b);
+  addSpot(at.x + (Math.random() - 0.5) * 0.4, at.z + (Math.random() - 0.5) * 0.4, 0.02 + Math.random() * 0.02);
+}
+
+// ----- Slashing: the cut follows the blade across the body -----
+function startSlash(hand, f, hit, direction) {
+  const part = hit.zone === 0 ? (hit.point.distanceTo(f.body.j[J.hip]) < hit.point.distanceTo(f.body.j[J.neck]) ? J.hip : J.neck) : hit.ends[0];
+  const slash = { f, part, zone: hit.zone, ends: hit.ends, size: hit.size, slot: f.nextWound++ % WOUNDS, long: 0.05, shown: 0, time: 0, way: V().copy(direction), a: null };
+  slash.a = onSkin(slash, hit.point);
+  hand.slash = slash;
+  hand.drag = 0.16; // the weapon meets some resistance
+  growSlash(slash, slash.a, direction);
+}
+const onSkin = (s, point) => skinPoint(s.f, s.zone, s.part, point).sub(s.f.body.j[s.part]).applyQuaternion(Q().copy(s.f.body.torsoTurn).invert());
+function growSlash(s, b, direction) {
+  const way = V().subVectors(b, s.a);
+  if (way.length() < 0.02) way.copy(direction).applyQuaternion(Q().copy(s.f.body.torsoTurn).invert());
+  s.shown = s.long;
+  shareWound(s.f, s.slot, s.part, V().copy(s.a).lerp(b, 0.5), way.normalize(), Math.min(0.34, s.long));
+}
+function updateSlash(hand, dt) {
+  const s = hand.slash, o = hand.held, { f } = s;
+  s.time += dt;
+  let done = !o?.weapon?.sharp || f.state === 'off' || partGone(f, s.part) || s.time > 0.4;
+  if (!done) {
+    // The bit of the blade that is closest to the middle of that body part
+    const [from, to] = o.weapon.blade, a = f.body.j[s.ends[0]], line = V().subVectors(f.body.j[s.ends[1]], a), len2 = line.lengthSq() || 1;
+    let best = 9, spot = null;
+    for (let i = 0; i <= 9; i++) {
+      const p = V(0, from + (to - from) * i / 9, 0).applyQuaternion(o.mesh.quaternion).add(o.pos), t = clamp(V().subVectors(p, a).dot(line) / len2, 0, 1), d = p.distanceTo(V().copy(a).addScaledVector(line, t));
+      if (d < best) { best = d; spot = p; }
+    }
+    if (best > s.size + 0.07) done = true;
+    else {
+      const b = onSkin(s, spot), long = Math.min(0.34, b.distanceTo(s.a));
+      if (long > s.long) { s.long = long; if (hand.vel.lengthSq() > 0.2) s.way.copy(hand.vel).normalize(); }
+      if (s.long > s.shown + 0.03) { growSlash(s, b, s.way); spray(spot, s.way, 3, 2.4); buzz(hand, 0.55, 25); }
+    }
+  }
+  if (!done) return;
+  hand.slash = null;
+  // A long clean cut hurts more than a nick
+  if (s.long > 0.09 && f.state !== 'off') {
+    hurtFighter(f, { dir: s.way, power: 0.6, zone: s.zone, damage: s.long * 60 * strength(o?.weapon || WEAPONS.sword) });
+    spray(V().copy(s.a).applyQuaternion(f.body.torsoTurn).add(f.body.j[s.part]), s.way, 5 + Math.round(s.long * 40), 3);
   }
 }
 
@@ -2638,6 +2822,7 @@ function cutOff(f, zone, push) {
   if (net.mode === 'host') for (const h of f.holds) { const p = friends.get(h.who); if (h.item === null && p?.now && has(h.part)) carryPiece(piece, h.who, h.side, p.now[h.side]); }
   const root = limb.whole ? (limb.piece === 'arm' ? J.neck : J.hip) : limb.from;
   sprays.push({ f, from: limb.from, to: limb.to, root, life: 1.5, next: 0 });
+  bleed(f, 'cut' + zone, () => V().copy(c.j[limb.from]), 10);
   spray(a, way, 14, 2.8);
   sound('slice', a);
   if (limb.piece === 'arm') {
@@ -2858,7 +3043,7 @@ function grabFighter(hand) {
   const palm = palmOf(hand);
   let best = null, gap = 0.21;
   for (const f of fighters) {
-    if (f.state === 'off') continue;
+    if (f.state === 'off' || f.boss) continue;
     f.body.j.forEach((p, part) => {
       if (partGone(f, part)) return;
       const d = p.distanceTo(palm) - (part < 3 ? 0.08 : 0);
@@ -2912,8 +3097,11 @@ function carry(hand, dt) {
     if (d <= step + 0.01) { hand.arriving = false; hand.points = null; buzz(hand, 0.5, 40); }
     else { o.pos.addScaledVector(left, step / d); o.mesh.quaternion.slerp(turn, 1 - Math.exp(-12 * dt)); return; }
   }
-  o.mesh.quaternion.copy(turn);
-  o.pos.copy(spot);
+  if (hand.drag > 0 && !hand.stab) { // dragging through something it just hit
+    hand.drag -= dt;
+    const k = 1 - Math.exp(-(o.weapon?.weight > 1 ? 34 : 20) * dt);
+    o.pos.lerp(spot, k); o.mesh.quaternion.slerp(turn, k);
+  } else { o.mesh.quaternion.copy(turn); o.pos.copy(spot); }
   o.vel.copy(hand.vel);
   if (hand.stab) lockStab(hand, dt);
 }
@@ -2931,6 +3119,7 @@ function hitPoints(hand) {
 const lastSpot = V(); // where the play area was last frame, so walking does not count as a swing
 function checkHits(hand, dt) {
   for (const k in hand.cooldowns) hand.cooldowns[k] -= dt;
+  if (hand.slash) updateSlash(hand, dt);
   if (hand.arriving || knockedOut > 0 || hand.stab || hand.hold) { hand.points = null; return; }
   const now = hitPoints(hand), before = hand.points;
   hand.points = now;
@@ -2950,15 +3139,25 @@ function checkHits(hand, dt) {
       const out = V().subVectors(hit.point, hit.centre).normalize();
       const axis = w?.point && V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion);
       // Moving point first into the body or head is a stab, anything else is a swing
-      const stab = axis && i < 2 && direction.dot(axis) > 0.72 && speed > 1.4 && f.id;
-      const damage = stab ? w.damage * 1.5 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) : 7 * clamp(speed / 4, 0.5, 1.5);
+      let stab = axis && i < 2 && direction.dot(axis) > 0.72 && speed > 1.4 && f.id && !f.boss;
+      // Armour turns away a weak thrust
+      const glance = stab && f.type.look?.plate && hit.zone === 0 && Math.min(speed, hand.vel.length()) < 2.1;
+      if (glance) { stab = false; hand.points = null; }
+      // A cut works best when the edge leads. Hitting with the flat of the blade is more of a slap
+      const edge = !w?.sharp || !renderer.xr.isPresenting ? 1 : Math.abs(V(0, 0, 1).applyQuaternion(hand.held.mesh.quaternion).dot(direction));
+      const clean = glance ? 0 : clamp((edge - 0.2) / 0.45, 0, 1);
+      const damage = stab ? w.damage * 1.2 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) * (w.sharp ? 0.4 + 0.65 * clean : 1) : 7 * clamp(speed / 4, 0.5, 1.5);
       const sneaky = fromBehind(f, direction);
       // Fists and anything without an edge can knock people out
-      const blunt = w?.sharp ? 0 : (hand.held ? w ? 16 + w.damage : 24 : 15 * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
+      const blunt = w?.sharp ? (clean < 0.25 && !stab ? 9 : 0) : (hand.held ? w ? 16 + w.damage : 24 : 15 * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
       const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : speed * 0.5;
-      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 ? SHARP | (hit.high ? HIGH : 0) : 0 });
-      if (w?.sharp && f.id && !stab && speed > 2) markCut(f, hit, direction);
-      if (w?.sharp && f.id) { spray(hit.point, out, stab ? 10 : 7); sound('slice', hit.point); }
+      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 && clean > 0.4 ? SHARP | (hit.high ? HIGH : 0) : 0 });
+      hand.drag = 0.12;
+      if (f.boss) { bossStruck(f, hit, out, w); if (w) buzz(hand, 1, 110); }
+      else if (w?.sharp && (stab || clean >= 0.25)) {
+        if (!stab && speed > 2) startSlash(hand, f, hit, direction);
+        spray(hit.point, stab ? out : V().copy(direction).add(out), stab ? 10 : 5 + Math.round(clean * 5)); sound('slice', hit.point);
+      } else if (w?.sharp) { burst(hit.point, 0xffd27a, 8, 2.4); sound(f.type.look?.plate && !hit.zone ? 'clang' : 'thud', hit.point); }
       else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
       if (sneaky) burst(hit.point, 0xffe08a, 18, 3);
       if (stab) { hit.point.copy(b); startStab(hand, f, hit); buzz(hand, 1, 140); return; }
@@ -2976,6 +3175,7 @@ function hurtMe(amount) {
     buffs.guard = 0; myHealth = 60;
     burst(eyePos, 0xffe08a, 40, 4); sound('heal');
   }
+  if (rules.spray && amount > 2) { const at = V(eyePos.x, eyePos.y - 0.45, eyePos.z); for (let i = 0; i < 7; i++) drip(at, V((Math.random() - 0.5) * 1.8, 0.7, (Math.random() - 0.5) * 1.8), 0xb3141b); addSpot(at.x + (Math.random() - 0.5) * 0.5, at.z + (Math.random() - 0.5) * 0.5, 0.03 + Math.random() * 0.03); }
   sinceHurt = 0;
   hurtFlash = 1;
   sound('hurt');
@@ -3514,14 +3714,23 @@ function openWheel(hand) {
   const look = camera.getWorldQuaternion(Q());
   wheel.position.copy(hand.pos).add(V(0, 0.09, -0.06).applyQuaternion(look));
   wheel.quaternion.copy(look);
-  wheel.from = V().copy(hand.pos);
+  // Kept as distances from you, so the wheel comes along when you walk or turn
+  const back = Q().copy(player.quaternion).invert();
+  wheel.near = V().subVectors(wheel.position, player.position).applyQuaternion(back);
+  wheel.tilt = Q().copy(back).multiply(look);
+  wheel.from = V().subVectors(hand.pos, lastSpot).applyQuaternion(back);
+  wheel.head = V().copy(camera.position); wheel.drift = V();
   drawWheel(hand);
   sound('page', hand.pos);
 }
 // The stick on that hand chooses too, as well as moving your hand
 function updateWheel(hand, stickX, stickY) {
   if (wheelHand !== hand) return;
-  const move = V().subVectors(hand.pos, wheel.from).applyQuaternion(Q().copy(wheel.quaternion).invert());
+  // Steps in your real room count too, a little softened so that small head movements do not shake it
+  wheel.drift.lerp(V(camera.position.x - wheel.head.x, 0, camera.position.z - wheel.head.z), 0.12);
+  wheel.position.copy(wheel.near).add(wheel.drift).applyQuaternion(player.quaternion).add(player.position);
+  wheel.quaternion.copy(player.quaternion).multiply(wheel.tilt);
+  const move = V().subVectors(hand.pos, lastSpot).applyQuaternion(Q().copy(player.quaternion).invert()).sub(wheel.from).sub(wheel.drift).applyQuaternion(Q().copy(wheel.tilt).invert());
   if (Math.hypot(stickX, stickY) > 0.5) move.set(stickX, -stickY, 0);
   else if (Math.hypot(move.x, move.y) < 0.045) move.set(0, 0, 0);
   const pick = move.x || move.y ? Math.round(Math.atan2(move.x, move.y) / (Math.PI * 2) * SPELLS.length + SPELLS.length) % SPELLS.length : -1;
@@ -3933,10 +4142,10 @@ function burnFighter(l, f, hit, way) {
   if (!s) l.seen.set(f, s = { since: 9, tick: 0 });
   const c = l.c, base = { dir: way, zone: hit.zone, twist: twistSide(hit, way) };
   // Sweep along someone and you get more than one hole
-  const old = f.holes.some((h) => h?.on && nearLine(h.at, hit.point, way) < 0.09 + h.r);
+  const old = f.boss ? s.burnt : f.holes.some((h) => h?.on && nearLine(h.at, hit.point, way) < 0.09 + h.r);
   if (!old && s.since > 0.2) {
-    s.since = 0;
-    addHole(f, hit, way, c.big);
+    s.since = 0; s.burnt = true;
+    if (f.boss) bossStruck(f, hit, V().copy(way).multiplyScalar(-1), WEAPONS.sword); else addHole(f, hit, way, c.big);
     let flags = c.flags;
     if (floppy(f)) flags &= ~(LIFT | KNOCK | FREEZE | SHOCK);
     hurtFighter(f, { ...base, power: 1.3, damage: c.first * mine().spell, flags: flags | PIERCE });
@@ -3986,6 +4195,8 @@ function setHole(f, slot, n, u, off, way, r) {
   h.on = true; h.n = n; h.u = u; h.r = r; h.age = 0;
   h.off.copy(off); h.turned.copy(way);
   placeHole(f, h);
+  const deep = n === 1 ? 0.12 : n === 0 ? 0.1 : 0.04; // it drips from both ends
+  for (const s of [-1, 1]) bleed(f, 'h' + slot + s, () => h.on ? V().copy(h.at).addScaledVector(h.way, s * deep).add(V(0, -h.r * 0.8, 0)) : null, 9);
 }
 function placeHole(f, h) {
   const { at, turn } = holeFrame(f, h.n, h.u);
@@ -3994,7 +4205,7 @@ function placeHole(f, h) {
 }
 function hearHole(m) {
   const f = fighters[m.e], p = vec(m.p), v = vec(m.v);
-  if (!f?.id || !p || !v || p.length() > 0.3 || v.length() < 0.5 || !HIT_SHAPES[m.h] || !Number.isInteger(m.n) || m.n < 0 || m.n >= HOLES || !(m.u >= 0 && m.u <= 1) || !(m.r > 0 && m.r < 0.13)) return false;
+  if (!f?.id || f.boss || !p || !v || p.length() > 0.3 || v.length() < 0.5 || !HIT_SHAPES[m.h] || !Number.isInteger(m.n) || m.n < 0 || m.n >= HOLES || !(m.u >= 0 && m.u <= 1) || !(m.r > 0 && m.r < 0.13)) return false;
   setHole(f, m.n, m.h, m.u, p, v.normalize(), m.r);
   sound('sizzle', f.neck);
   return true;
@@ -4016,7 +4227,8 @@ uniform int holeN; uniform vec4 holeA[6]; uniform vec4 holeB[6]; uniform float h
     vec3 d = vHole - holeA[i].xyz;
     float along = dot(d, holeB[i].xyz);
     if (abs(along) > holeL[i]) continue;
-    float gap = length(d - along * holeB[i].xyz) - holeA[i].w;
+    // It gets narrower towards the back, so the red inside shows even when you look straight in
+    float gap = length(d - along * holeB[i].xyz) - holeA[i].w * mix(1.0, 0.52, smoothstep(-0.35 * holeL[i], 0.3 * holeL[i], along));
     if (gap < 0.0) discard;
     nearest = min(nearest, gap);
     float near = 1.0 - smoothstep(0.004, 0.013, gap);
@@ -4025,7 +4237,7 @@ uniform int holeN; uniform vec4 holeA[6]; uniform vec4 holeB[6]; uniform float h
   if (!gl_FrontFacing && nearest > 0.055) discard;
 `).replace('#include <dithering_fragment>', `#include <dithering_fragment>
   if (!gl_FrontFacing) gl_FragColor.rgb = holeIn;
-  else gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(0.17, 0.09, 0.08), vec3(1.0, 0.55, 0.15), heat), rim);`);
+  else gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(0.36, 0.05, 0.05), vec3(1.0, 0.55, 0.15), heat), rim);`);
   };
   return body.holed = { material, uniforms, plain: body.skin.material };
 }
@@ -4052,7 +4264,7 @@ function updateHoles(dt) {
     if (f.holedBody && (!n || f.holedBody !== f.body)) { wearPlain(f.holedBody); f.holedBody = null; }
     if (n) {
       f.holedBody = f.body;
-      f.body.holed.uniforms.holeIn.value.set(rules.spray ? [0.21, 0.09, 0.08] : [0.2, 0.17, 0.16]);
+      f.body.holed.uniforms.holeIn.value.set(rules.spray ? [0.72, 0.06, 0.08] : [0.2, 0.17, 0.16]);
       f.body.skin.material = f.body.holed.material;
     }
   }
@@ -4204,6 +4416,7 @@ function updateDarts(dt, real) {
       const hit = f.state !== 'off' && touchFighter(f, before, p, 0.02);
       if (!hit) continue;
       end = true;
+      if (f.boss) { if (d.mine) { hurtFighter(f, { dir: way, power: 1.6, zone: hit.zone, damage: 42 * mine().weapon }); bossStruck(f, hit, V().copy(way).multiplyScalar(-1), WEAPONS.sword); } break; }
       if (d.mine) { hurtFighter(f, { dir: way, power: 1.6, zone: hit.zone, twist: twistSide(hit, way), damage: 42 * mine().weapon }); markCut(f, hit, V(0, 1, 0)); }
       spray(hit.point, V().copy(way).multiplyScalar(-1), 8); sound('slice', hit.point);
       break;
@@ -4297,7 +4510,8 @@ function setTypeSwap(a, b) {
 }
 function spawnEnemies(count) {
   // Use enemies that are not here yet, then ones that are already beaten
-  const all = fighters.filter((f) => f.id), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
+  if (map.boss && ['off', 'down'].includes(bossOf[map.boss].state)) { spawnBoss(); count = rules.sandbox ? count - 1 : Math.min(count, wave - 1); if (count <= 0) return; } // helpers turn up later
+  const all = fighters.filter((f) => f.id && !f.boss), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
   ready.forEach((id, i) => {
     const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i) + (Math.random() < 0.5 ? TYPES.length : 0), along = Math.floor(i / map.gates.length) * 0.9;
     if (f.typeId !== type) {
@@ -4346,7 +4560,7 @@ function updateWaves(dt) {
     if (nextWave <= 0) startWave();
   }
   // Everyone is knocked out at the same time: the fight is over
-  if (waveOn && myHealth <= 0 && [...friends.values()].every((p) => p.health <= 0)) stopWaves();
+  if (waveOn && !map.boss && myHealth <= 0 && [...friends.values()].every((p) => p.health <= 0)) stopWaves();
 }
 
 // Everyone enemies can chase
@@ -4365,6 +4579,7 @@ function applyHit(f, hit) {
   let { dir, power, zone = 0, twist = 0, damage, blunt = 0, flags = 0 } = hit;
   if (f.state === 'off') return;
   if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
+  if (f.boss) { bossHit(f, hit); return; }
   // A shield stops hits from the front, but not kicks, legs or anything from behind
   if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT | PIERCE)) && ['walk', 'windup', 'recover'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
     f.guard -= damage;
@@ -4404,6 +4619,8 @@ function applyHit(f, hit) {
     else if (flags & FREEZE && !floppy(f)) enter(f, 'frozen');
     return;
   }
+  // Punches, kicks and spells draw a few drops as well
+  if (damage > 3 && !(flags & (SHARP | PIERCE)) && performance.now() - (f.dropped || 0) > 150) { f.dropped = performance.now(); effect('drops', V().copy(f.body.j[[J.neck, J.head, J.elL, J.elR, J.knL, J.knR][zone]]).addScaledVector(push, -0.1)); }
   damage *= (zone === 1 ? 1.5 : zone > 1 ? 0.75 : 1) * (f.state === 'frozen' ? 1.6 : 1);
   if (!wasDead) f.health -= damage;
   let beaten = !wasDead && f.health <= 0;
@@ -4435,7 +4652,7 @@ function dropShield(f, push = V()) {
 }
 // Something everyone in the room should see and hear
 function effect(kind, at) {
-  if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'cold') { burst(V().copy(at).add(V(0, 0.15, 0)), 0xffe14d, 12, 1.5); sound('cold', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
+  if (kind === 'drops') fewDrops(at); else if (kind === 'chips') burst(at, 0xb0a894, 8, 2.6); else if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'cold') { burst(V().copy(at).add(V(0, 0.15, 0)), 0xffe14d, 12, 1.5); sound('cold', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
   if (net.mode === 'host') tellAll({ t: 'fx', k: kind, p: pack(at) });
 }
 function knockCold(f, speed) {
@@ -4590,6 +4807,7 @@ function swingPose(f) {
 }
 
 function updateFighter(f, dt) {
+  if (f.boss) { updateBoss(f, stopped > 0 ? 0 : dt); return; }
   f.body.root.visible = f.state !== 'off';
   if (f.state === 'off' || stopped > 0) return; // nothing moves while time is stopped
   f.t += dt;
@@ -4740,6 +4958,7 @@ function updateFighter(f, dt) {
 // Did something moving from a to b touch them? Returns the closest part, or null.
 const HIT_SHAPES = [[1, J.head, J.head, 0.12, 1], [0, J.hip, J.neck, 0.16, 5], [2, J.shL, J.elL, 0.06, 3, true], [2, J.elL, J.haL, 0.055, 4], [3, J.shR, J.elR, 0.06, 3, true], [3, J.elR, J.haR, 0.055, 4], [4, J.hpL, J.knL, 0.085, 4, true], [4, J.knL, J.anL, 0.065, 4], [5, J.hpR, J.knR, 0.085, 4, true], [5, J.knR, J.anR, 0.065, 4]];
 function touchFighter(f, a, b, r) {
+  if (f.boss) return touchBoss(f, a, b, r);
   const j = f.body.j, move = V().subVectors(b, a), len2 = move.lengthSq();
   const middle = V().lerpVectors(a, b, 0.5);
   if (middle.distanceTo(j[J.hip]) > 1.5 + Math.sqrt(len2)) return null;
@@ -4778,9 +4997,10 @@ function objectsHitFighters(dt) {
       if (into > 1.5) {
         const direction = V().copy(o.vel).normalize();
         applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), blunt: sharp ? 0 : into * (o.weapon ? 7 : o.half.length() > 0.2 ? 6 : 4), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
-        if (sharp && f.id) { spray(hit.point, out, 8); sound('slice', hit.point); } else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
+        if (f.boss) bossStruck(f, hit, out, o.weapon);
+        else if (sharp && f.id) { markCut(f, hit, V(0, 1, 0)); spray(hit.point, out, 8); sound('slice', hit.point); } else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
         // Sharp weapons thrown hard enough stick in
-        if (sharp && speed > 5 && f.id && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
+        if (sharp && speed > 5 && f.id && !f.boss && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
           const part = hit.zone ? J.head : J.neck, back = Q().copy(f.body.torsoTurn).invert();
           const point = Q().setFromUnitVectors(UP, direction), blade = V(0, o.weapon.blade[1] - 0.16, 0).applyQuaternion(point);
           o.stuck = { f, part, depth: 0.16, off: V().copy(hit.point).sub(blade).sub(f.body.j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(point) };
@@ -4802,6 +5022,534 @@ function followStuck() {
     o.pos.copy(off).applyQuaternion(f.body.torsoTurn).add(f.body.j[part]);
     o.vel.set(0, 0, 0);
   }
+}
+
+// ===== BOSSES: the stone golem and the dragon =====
+// They sit in the same list as the other enemies, so every weapon and spell works on them.
+// f.act is what they are doing and f.at is how long they have been doing it. The host decides, and everyone else follows along.
+const ACTS = ['rise', 'walk', 'punch', 'slam', 'stomp', 'throw', 'rain', 'stun', 'die', 'roar', 'bite', 'tail', 'breath', 'fly'];
+const BOSSES = {
+  golem: { name: 'Stone Golem', health: 3100, tough: 430, speed: 1, near: 2.7, turn: 1.1, tall: 5.1, start: [0, -7.5],
+    long: { rise: 3.2, punch: 1.9, slam: 2.5, stomp: 1.7, throw: 2.3, rain: 3.3, stun: 7, die: 10, roar: 2.2 } },
+  dragon: { name: 'Dragon', health: 2500, tough: 380, speed: 1.7, near: 3.9, turn: 1.7, tall: 4.4, start: [0, -8],
+    long: { rise: 3.4, bite: 1.8, tail: 2.1, breath: 3.7, fly: 10, stun: 6.5, die: 11, roar: 2.2 } },
+};
+SOUNDS.roar = [[62, 81, 117], 1.7, 520, 1.5, 0.85];
+SOUNDS.step = [[46], 0.28, 210, 0.22, 0.55];
+SOUNDS.crack = [[], 0, 950, 0.5, 0.6];
+SOUNDS.breath = [[70], 0.4, 1300, 0.45, 0.4];
+
+// ----- Tools for building them -----
+// Turns a set of directions into a rotation. y is along the part, front is the way it faces
+function facing(y, front) {
+  const z = V().copy(front).multiplyScalar(-1).addScaledVector(y, front.dot(y));
+  if (z.lengthSq() < 1e-6) z.set(1, 0, 0).addScaledVector(y, -y.x);
+  z.normalize();
+  const x = V().crossVectors(y, z), t = x.x + y.y + z.z, q = Q();
+  if (t > 0) { const s = Math.sqrt(t + 1) * 2; q.set((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, s / 4); }
+  else if (x.x > y.y && x.x > z.z) { const s = Math.sqrt(1 + x.x - y.y - z.z) * 2; q.set(s / 4, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s); }
+  else if (y.y > z.z) { const s = Math.sqrt(1 + y.y - x.x - z.z) * 2; q.set((y.x + x.y) / s, s / 4, (z.y + y.z) / s, (z.x - x.z) / s); }
+  else { const s = Math.sqrt(1 + z.z - x.x - y.y) * 2; q.set((z.x + x.z) / s, (z.y + y.z) / s, s / 4, (x.y - y.x) / s); }
+  return q.normalize();
+}
+// A chunk of rock with flat, uneven sides. rows = [height, width, depth, forward]
+function chunk(rows, color, sides = 8, rough = 0.16) {
+  const wob = Array.from({ length: sides }, () => 1 + (random() - 0.5) * rough * 2);
+  const rings = rows.map(([y, w, d, z = 0]) => Array.from({ length: sides }, (_, k) => { const a = (k + 0.5) / sides * Math.PI * 2, r = wob[k] * (1 + (random() - 0.5) * rough); return [Math.sin(a) * w * r, y + (random() - 0.5) * rough * 0.25, Math.cos(a) * d * r + z]; }));
+  return forge(rings, () => shade(color, 0.12));
+}
+// One moving part: a painted shape, and maybe a second one that glows
+function bossPart(boss, make) {
+  const solid = new THREE.Group(), glow = new THREE.Group(), white = paint(0xffffff);
+  const add = (geometry, x = 0, y = 0, z = 0, color) => { const m = part(geometry, color === undefined ? white : paint(color), solid); m.position.set(x, y, z); return m; };
+  const shine = (geometry, color, x = 0, y = 0, z = 0) => { const m = part(geometry, paint(color), glow); m.position.set(x, y, z); return m; };
+  make(add, shine);
+  const p = { mesh: bake(solid), glow: null };
+  p.mesh.material = boss.paint;
+  p.mesh.frustumCulled = false;
+  boss.root.add(p.mesh);
+  if (glow.children.length) { p.glow = bake(glow); p.glow.material = boss.shine; p.glow.frustumCulled = false; boss.root.add(p.glow); }
+  boss.parts.push(p);
+  return p;
+}
+function setPart(p, a, q, stretch = 1) { p.mesh.position.copy(a); p.mesh.quaternion.copy(q); p.mesh.scale.y = stretch; if (p.glow) { p.glow.position.copy(a); p.glow.quaternion.copy(q); p.glow.scale.y = stretch; } }
+function between(p, a, b, front, long) { const way = V().subVectors(b, a), d = way.length() || 0.01; setPart(p, a, facing(way.divideScalar(d), front), d / long); }
+const shard = (h, r) => loft([[0, r], [h * 0.65, r * 0.8], [h, 0.005]], 6);
+function newBoss() {
+  const root = new THREE.Group();
+  root.visible = false;
+  scene.add(root);
+  return { root, head: new THREE.Group(), skin: {}, j: Array.from({ length: 24 }, () => V()), cut: 0, blink: 0, torsoTurn: Q(), parts: [], paint: toon({ vertexColors: true }), shine: new THREE.MeshBasicMaterial({ vertexColors: true }) };
+}
+
+// ----- The golem -----
+const CORE = 15;
+const GOLEM_SHAPES = [[1, CORE, CORE, 0.4, 1], [1, 0, 0, 0.42, 1], [0, 2, 1, 0.8, 4], [2, 3, 5, 0.36, 3], [2, 5, 7, 0.44, 4], [3, 4, 6, 0.36, 3], [3, 6, 8, 0.44, 4], [4, 9, 11, 0.44, 4], [4, 11, 13, 0.46, 4], [5, 10, 12, 0.44, 4], [5, 12, 14, 0.46, 4]];
+function makeGolem() {
+  seed = 77;
+  const b = newBoss(), STONE = 0x918a7a, DARK = 0x6f695d, MOSS = 0x6d8a48, AMBER = 0xffb43a;
+  const moss = (add, x, y, z, s) => { add(chunk([[-0.05, s * 0.7, s * 0.6], [0.02, s, s * 0.85], [0.09, s * 0.5, s * 0.4]], MOSS, 7, 0.25), x, y, z); };
+  b.belly = bossPart(b, (add) => { add(chunk([[-0.35, 0.42, 0.36], [-0.1, 0.62, 0.52], [0.3, 0.6, 0.5], [0.75, 0.55, 0.44]], DARK, 9)); add(chunk([[-0.28, 0.3, 0.12], [0, 0.42, 0.16], [0.2, 0.3, 0.1]], STONE, 7), 0, 0, -0.48); });
+  b.chest = bossPart(b, (add, shine) => {
+    add(chunk([[-0.55, 0.62, 0.48], [-0.2, 0.95, 0.66], [0.3, 1.12, 0.72], [0.7, 0.92, 0.6], [0.95, 0.45, 0.36]], STONE, 11));
+    for (const s of [-1, 1]) { add(chunk([[-0.32, 0.3, 0.12], [0, 0.42, 0.2], [0.3, 0.32, 0.12]], STONE, 7), s * 0.5, 0.35, -0.6); add(chunk([[-0.3, 0.3, 0.3], [0, 0.44, 0.42], [0.32, 0.26, 0.26]], DARK, 8), s * 1.02, 0.5, 0); moss(add, s * 1.0, 0.83, 0.02, 0.32); }
+    // The glowing heart, inside a ring of stones
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; add(chunk([[-0.08, 0.09, 0.1], [0.08, 0.1, 0.1]], DARK, 6), Math.sin(a) * 0.36, 0.02 + Math.cos(a) * 0.36, -0.76).rotation.z = -a; }
+    shine(new THREE.SphereGeometry(0.27, 14, 10), AMBER, 0, 0.02, -0.72); for (let i = 0; i < 5; i++) { const c = shine(shard(0.3, 0.08), 0xffd98a, 0, 0.02, -0.82); c.rotation.set(-Math.PI / 2 + (i % 2 ? 0.5 : -0.4) * (i > 2 ? 0.6 : 1), 0, (i - 2) * 0.45); }
+    for (const [x, y, h, r] of [[-0.45, 0.7, 0.9, -0.5], [0, 0.75, 1.2, 0], [0.45, 0.7, 0.8, 0.5], [-0.2, 0.3, 0.7, -0.3], [0.25, 0.2, 0.7, 0.3]]) { const c = shine(shard(h, 0.14), AMBER, x, y, 0.45); c.rotation.set(0.75, 0, -r); }
+    for (const [x0, y0, x1, y1] of [[-0.3, -0.1, -0.75, -0.25], [0.3, -0.12, 0.7, -0.35], [0.25, 0.25, 0.65, 0.6], [-0.25, 0.27, -0.6, 0.62]]) { const l = Math.hypot(x1 - x0, y1 - y0), c = shine(new THREE.BoxGeometry(0.035, l, 0.05), AMBER, (x0 + x1) / 2, (y0 + y1) / 2, -0.74); c.rotation.z = -Math.atan2(x1 - x0, y1 - y0); }
+  });
+  b.skull = bossPart(b, (add, shine) => {
+    add(chunk([[-0.12, 0.26, 0.24], [0.05, 0.36, 0.34], [0.35, 0.34, 0.32], [0.55, 0.2, 0.2]], STONE, 9));
+    add(chunk([[-0.07, 0.34, 0.1], [0.07, 0.36, 0.13]], DARK, 8, 0.1), 0, 0.33, -0.26); add(chunk([[-0.1, 0.22, 0.12], [0.06, 0.26, 0.14]], DARK, 8, 0.1), 0, -0.02, -0.24); moss(add, 0.05, 0.55, 0.04, 0.22);
+    for (const s of [-1, 1]) shine(new THREE.BoxGeometry(0.13, 0.075, 0.06), 0xffd27a, s * 0.14, 0.19, -0.33).rotation.z = s * 0.25;
+  });
+  b.arms = {}; b.legs = {};
+  for (const side of SIDES) {
+    b.arms[side] = [bossPart(b, (add) => { add(chunk([[-0.1, 0.24, 0.24], [0.15, 0.36, 0.34], [0.8, 0.3, 0.3], [1.15, 0.22, 0.22]], STONE, 8)); }), bossPart(b, (add, shine) => {
+      add(chunk([[-0.12, 0.22, 0.22], [0.1, 0.32, 0.32], [0.75, 0.42, 0.4], [1.0, 0.36, 0.34]], DARK, 9)); add(chunk([[0.9, 0.36, 0.4], [1.1, 0.5, 0.52], [1.45, 0.47, 0.5], [1.66, 0.28, 0.32]], STONE, 9));
+      for (let i = 0; i < 4; i++) add(chunk([[-0.12, 0.1, 0.12], [0.1, 0.12, 0.13]], STONE, 6, 0.12), -0.3 + i * 0.2, 1.42, -0.42);
+      const c = shine(new THREE.BoxGeometry(0.05, 0.5, 0.05), AMBER, 0, 0.55, -0.4); c.rotation.z = 0.2; })];
+    b.legs[side] = [bossPart(b, (add) => { add(chunk([[-0.15, 0.3, 0.3], [0.2, 0.44, 0.42], [0.7, 0.36, 0.36], [1, 0.28, 0.28]], DARK, 8)); }), bossPart(b, (add) => {
+      add(chunk([[-0.16, 0.3, 0.3], [0.05, 0.42, 0.42], [0.6, 0.44, 0.42], [0.95, 0.38, 0.38]], STONE, 9)); add(chunk([[0.72, 0.42, 0.52, -0.1], [0.9, 0.52, 0.66, -0.14], [1.04, 0.54, 0.68, -0.14]], DARK, 9)); moss(add, 0.1, 0.02, -0.3, 0.2); })];
+  }
+  return b;
+}
+const smooth = (a, b, t) => ease(a, b, t);
+const mixTo = (a, b, k) => V().copy(a).lerp(b, clamp(k, 0, 1));
+function poseGolem(f, dt) {
+  const b = f.body, { act, at } = f, turn = yawTurn(f.yaw), world = (v) => v.applyQuaternion(turn).add(f.pos), j = b.j, wild = f.angry ? 1 : 0;
+  let hip = 2.02, lean = 0.12 + wild * 0.06, side = 0, twist = 0, nod = 0;
+  const walk = act === 'walk' ? Math.min(1, f.going) : 0, step = f.walked * 1.55;
+  const hands = { left: V(-1.35, 0.95 + Math.sin(f.time * 1.3) * 0.04, -0.35 - Math.sin(step) * 0.5 * walk), right: V(1.35, 0.95 + Math.sin(f.time * 1.3) * 0.04, -0.35 + Math.sin(step) * 0.5 * walk) };
+  const feet = { left: V(-0.55, 0.05 + Math.max(0, Math.cos(step)) * 0.3 * walk, Math.sin(step) * 0.6 * walk), right: V(0.55, 0.05 + Math.max(0, -Math.cos(step)) * 0.3 * walk, -Math.sin(step) * 0.6 * walk) };
+  side += Math.cos(step) * 0.07 * walk; hip += Math.abs(Math.sin(step)) * 0.06 * walk + Math.sin(f.time * 1.3) * 0.015;
+  const blend = (h, to, k) => hands[h].lerp(to, clamp(k, 0, 1));
+  if (act === 'punch') {
+    const s = f.serial % 2 ? 1 : -1, h = s > 0 ? 'right' : 'left', back = smooth(0, 0.7, at) * (1 - smooth(0.82, 1.0, at)), out = smooth(0.82, 1.0, at) * (1 - smooth(1.25, 1.8, at));
+    blend(h, V(s * 1.7, 2.6, 0.9), back); blend(h, V(s * 0.15, 0.95, -3.0), out); twist = s * (0.55 * back - 0.75 * out); lean += out * 0.4; hip -= out * 0.25;
+  } else if (act === 'slam') {
+    const up = smooth(0, 0.85, at) * (1 - smooth(1.02, 1.17, at)), down = smooth(1.02, 1.17, at) * (1 - smooth(1.6, 2.4, at));
+    for (const h of SIDES) { blend(h, V(sign[h] * 0.6, 5.3, -0.2), up); blend(h, V(sign[h] * 0.55, 0.45, -2.35), down); }
+    lean += -0.35 * up + 0.8 * down; hip -= down * 0.6;
+  } else if (act === 'stomp') { const up = smooth(0, 0.55, at) * (1 - smooth(0.66, 0.77, at)); feet.right.y += up * 1.1; feet.right.z -= up * 0.5; side -= up * 0.2; lean -= up * 0.15; }
+  else if (act === 'throw') {
+    const dig = smooth(0, 0.45, at) * (1 - smooth(0.55, 0.95, at)), up = smooth(0.55, 0.95, at) * (1 - smooth(1.18, 1.36, at)), go = smooth(1.18, 1.36, at) * (1 - smooth(1.6, 2.2, at));
+    for (const h of SIDES) { blend(h, V(sign[h] * 0.45, 0.4, -1.7), dig); blend(h, V(sign[h] * 0.5, 5.1, 0.3), up); blend(h, V(sign[h] * 0.5, 3.4, -2.2), go); }
+    lean += 0.7 * dig - 0.3 * up + 0.45 * go; hip -= dig * 0.6;
+  } else if (act === 'rain') {
+    const beat = at < 0.4 ? 0 : (at - 0.4) % 0.7 / 0.7, fists = at < 0.4 || at > 2.6 ? 0 : 1 - Math.abs(beat * 2 - 1);
+    for (const h of SIDES) blend(h, V(sign[h] * 0.8, 0.45 + fists * 2.6, -1.5), smooth(0, 0.35, at) * (1 - smooth(2.7, 3.2, at)));
+    lean += 0.4 * smooth(0, 0.35, at) * (1 - smooth(2.7, 3.2, at)); hip -= 0.4 * smooth(0, 0.35, at) * (1 - smooth(2.7, 3.2, at));
+  } else if (act === 'stun') { // down on one knee, with its heart in reach
+    const k = smooth(0, 0.6, at) * (1 - smooth(6.1, 7, at));
+    hip -= 1.02 * k; lean += 0.5 * k; nod += 0.35 * k; feet.right.lerp(V(0.6, 0.05, 1.0), k); feet.left.lerp(V(-0.75, 0.05, -0.7), k);
+    blend('left', V(-1.3, 0.45, -1.3), k); blend('right', V(1.45, 0.5, -0.9), k); side += Math.sin(f.time * 2.2) * 0.03 * k;
+  } else if (act === 'roar') { const k = smooth(0, 0.4, at) * (1 - smooth(1.7, 2.2, at)); lean -= 0.45 * k; for (const h of SIDES) blend(h, V(sign[h] * 2.1, 3.4 + Math.sin(at * 30) * 0.05, -0.7), k); }
+  const tilt = Q().setFromAxisAngle(V(1, 0, 0), -lean).multiply(Q().setFromAxisAngle(V(0, 0, 1), side)), chestTurn = Q().copy(tilt).multiply(Q().setFromAxisAngle(UP, twist));
+  const H = V(side * -0.4, hip, 0), C = V(0, 1.15, 0).applyQuaternion(tilt).add(H), N = V(0, 0.92, -0.12).applyQuaternion(chestTurn).add(C), front = V(0, 0, -1);
+  j[2].copy(world(V().copy(H))); j[1].copy(world(V().copy(C))); b.torsoTurn.copy(turn).multiply(chestTurn);
+  j[CORE].copy(world(V(0, 0.02, -0.78).applyQuaternion(chestTurn).add(C)));
+  const f1 = V(0, 0, -1).applyQuaternion(turn);
+  between(b.belly, j[2], j[1], f1, 1.15);
+  setPart(b.chest, j[1], b.torsoTurn);
+  // Looks at whoever it is after
+  const look = f.aim ? V().subVectors(f.aim, j[1]).applyQuaternion(Q().copy(b.torsoTurn).invert()) : V(0, 0, -1), swing = clamp(Math.atan2(-look.x, -look.z), -0.8, 0.8);
+  j[0].copy(world(V().copy(N)));
+  setPart(b.skull, j[0], Q().copy(b.torsoTurn).multiply(Q().setFromAxisAngle(UP, swing)).multiply(Q().setFromAxisAngle(V(1, 0, 0), -(nod - lean * 0.7 + 0.12))));
+  j[0].add(V(0, 0.2, 0));
+  for (const h of SIDES) {
+    const s = sign[h], i = s < 0 ? 0 : 1, S = V(s * 1.12, 0.48, 0).applyQuaternion(chestTurn).add(C), P = V(s * 0.42, -0.1, 0).add(H);
+    const hand = hands[h].addScaledVector(V().subVectors(hands[h], S), Math.min(0, 2.55 / hands[h].distanceTo(S) - 1)), E = findJoint(S, hand, 1.15, 1.42, V(s * 0.9, -0.2, 0.9)), K = findJoint(P, feet[h].add(V(0, 0.95 * 0, 0)), 1.0, 1.02, V(s * 0.15, 0, -1));
+    j[3 + i].copy(world(S)); j[5 + i].copy(world(E)); j[7 + i].copy(world(hand)); j[9 + i].copy(world(P)); j[11 + i].copy(world(K)); j[13 + i].copy(world(feet[h]));
+    between(b.arms[h][0], j[3 + i], j[5 + i], f1, 1.15); between(b.arms[h][1], j[5 + i], j[7 + i], f1, 1.42);
+    between(b.legs[h][0], j[9 + i], j[11 + i], f1, 1); between(b.legs[h][1], j[11 + i], j[13 + i], f1, 1.02);
+  }
+  // Footsteps
+  const foot = Math.floor(step / Math.PI);
+  if (walk > 0.5 && foot !== f.foot) { f.foot = foot; stepSound(j[foot % 2 ? 13 : 14]); }
+  // Putting itself together out of a heap of stones, or falling apart
+  if (act === 'rise') { const k = smooth(0.2, 2.7, at); b.parts.forEach((p, i) => { const a = i * 2.4, pile = V(f.pos.x + Math.sin(a) * (0.6 + i % 3 * 0.7), 0.3 + (i % 2) * 0.35, f.pos.z + Math.cos(a) * (0.6 + i % 3 * 0.7)), kk = clamp(k * 1.7 - i * 0.045, 0, 1); p.mesh.position.lerp(pile, 1 - kk); p.mesh.quaternion.slerp(Q().setFromAxisAngle(V(Math.sin(a), 0.3, Math.cos(a)).normalize(), 1.5), 1 - kk); if (p.glow) { p.glow.position.copy(p.mesh.position); p.glow.quaternion.copy(p.mesh.quaternion); } }); }
+}
+
+// ----- The dragon -----
+const SNOUT = 15, NECK0 = 16, NECK1 = 17, TAIL0 = 18, TAIL1 = 19, TAIL2 = 20;
+const DRAGON_SHAPES = [[1, 0, SNOUT, 0.36, 3], [0, 1, 2, 0.74, 5], [0, NECK0, NECK1, 0.36, 3], [0, NECK1, 0, 0.3, 3], [2, 3, 5, 0.2, 4], [2, 5, 7, 0.17, 5], [3, 4, 6, 0.2, 4], [3, 6, 8, 0.17, 5], [4, 9, 11, 0.26, 4], [5, 10, 12, 0.26, 4], [4, 21, 13, 0.32, 4], [5, 22, 14, 0.32, 4], [0, 2, TAIL0, 0.36, 3], [0, TAIL0, TAIL1, 0.27, 4], [0, TAIL1, TAIL2, 0.2, 4]];
+const NECK_PARTS = 7, TAIL_PARTS = 9;
+function makeDragon() {
+  seed = 41;
+  const b = newBoss(), RED = 0xa32a22, DEEP = 0x6f1a1a, GOLD = 0xd9a24a, HORN = 0xe6dcc4, FIRE = 0xffa43a;
+  // Smooth scales on top, pale plates underneath
+  const scaly = (rows, o = {}) => sculpt(rows, { n: 18, rows: rows.length * 3, ...o, tint: (p, c, t, v) => { const under = -Math.cos(t); c.set(under > 0.62 ? GOLD : RED).multiplyScalar(under > 0.62 ? 0.82 + 0.2 * Math.abs(Math.sin(p.y * 16)) : 0.78 + 0.16 * Math.abs(Math.sin(p.y * 11 + Math.sin(t * 7))) + 0.12 * Math.max(0, Math.cos(t))); } });
+  const spike = (add, y, z, h, w = 0.07) => { const s = add(loft([[0, w * 0.5, w], [h * 0.6, w * 0.3, w * 0.6], [h, 0.004, 0.004]], 8), 0, y, z, DEEP); s.rotation.x = Math.PI / 2 + 0.5; return s; };
+  // Parts point along +Y with the belly towards -Z
+  b.trunk = bossPart(b, (add) => { add(scaly([[-0.45, 0.2, 0.22], [-0.25, 0.5, 0.52], [0.2, 0.7, 0.72], [0.9, 0.74, 0.78], [1.6, 0.66, 0.7], [2.1, 0.52, 0.55], [2.45, 0.34, 0.36]])); for (let i = 0; i < 8; i++) spike(add, -0.05 + i * 0.32, 0.55 + 0.2 * Math.sin(i / 7 * Math.PI), 0.42 - Math.abs(i - 3.5) * 0.04, 0.11); });
+  b.neck = Array.from({ length: NECK_PARTS }, (_, i) => bossPart(b, (add) => { const r = 0.36 - i * 0.022; add(scaly([[-0.12, r * 0.8], [0.02, r], [0.4, r * 0.96], [0.52, r * 0.78]])); spike(add, 0.24, r * 0.8, 0.26, 0.08); }));
+  b.tail = Array.from({ length: TAIL_PARTS }, (_, i) => bossPart(b, (add) => { const r = 0.4 * (1 - i / TAIL_PARTS * 0.82); add(scaly([[-0.1, r * 0.85], [0.02, r], [0.45, r * 0.9], [0.6, r * 0.72]])); spike(add, 0.25, r * 0.8, 0.3 - i * 0.022, 0.08); if (i === TAIL_PARTS - 1) { const t = add(loft([[0, 0.05, 0.03], [0.2, 0.26, 0.05], [0.5, 0.004, 0.004]], 8), 0, 0.42, 0, DEEP); t.rotation.y = 0; } }));
+  b.skull = bossPart(b, (add, shine) => { // points along +Y (the nose), top of the head towards +Z
+    add(sculpt([[-0.3, 0.2, 0.2, 0.03], [-0.1, 0.31, 0.28, 0.05], [0.15, 0.32, 0.27, 0.06], [0.4, 0.23, 0.18, 0.02], [0.75, 0.18, 0.13, 0], [0.92, 0.17, 0.13, 0.01], [1.02, 0.08, 0.06, 0]], { n: 22, rows: 20, tint: (p, c, t) => c.set(RED).multiplyScalar(0.82 + 0.2 * Math.max(0, Math.cos(t)) + 0.08 * Math.sin(p.y * 26)) }));
+    for (const s of [-1, 1]) {
+      const brow = add(chunk([[-0.16, 0.05, 0.05], [0, 0.08, 0.07], [0.18, 0.03, 0.03]], DEEP, 6, 0.08), s * 0.22, 0.2, 0.22); brow.rotation.z = s * 0.25;
+      const horn = add(sculpt([[-0.04, 0.09], [0.2, 0.075], [0.55, 0.045], [0.95, 0.004]], { n: 12, rows: 16, color: HORN, move: (p) => { const u = Math.max(0, p.y) / 0.95; p.z -= 0.2 * Math.sin(u * 3) ; p.x += s * 0.16 * u * u; }, tint: (p, c, t, v) => c.multiplyScalar(v < 0.12 ? 0.5 : 0.8 + 0.22 * Math.abs(Math.sin(v * 24))) }), s * 0.18, -0.1, 0.2); horn.rotation.x = 2.75;
+      for (let i = 0; i < 3; i++) { const f = add(loft([[0, 0.04], [0.26 - i * 0.05, 0.004]], 7), s * 0.29, -0.02 - i * 0.08, -0.05 - i * 0.05, DEEP); f.rotation.z = Math.PI + s * -0.8; }
+      shine(new THREE.SphereGeometry(0.062, 10, 8), 0xffd23a, s * 0.255, 0.24, 0.15); add(new THREE.SphereGeometry(0.03, 8, 6), s * 0.3, 0.265, 0.155, 0x160a06).scale.set(0.5, 0.6, 1.3);
+      add(new THREE.SphereGeometry(0.035, 8, 6), s * 0.085, 0.97, 0.1, 0x2a0d0b);
+      for (let i = 0; i < 7; i++) { const t = add(loft([[0, 0.022], [0.09 + (i === 5 ? 0.05 : 0), 0.002]], 6), s * (0.2 - i * 0.012), 0.36 + i * 0.09, -0.09, HORN); t.rotation.x = -Math.PI / 2; }
+    }
+  });
+  b.jaw = bossPart(b, (add) => { add(sculpt([[-0.2, 0.17, 0.08, -0.02], [0.1, 0.22, 0.09, -0.04], [0.6, 0.15, 0.065, -0.02], [0.84, 0.1, 0.045, 0], [0.9, 0.03, 0.02, 0]], { n: 18, rows: 14, tint: (p, c, t) => c.set(Math.cos(t) > 0.45 ? 0x7a1c22 : GOLD).multiplyScalar(0.9) })); for (const s of [-1, 1]) for (let i = 0; i < 6; i++) { const t = add(loft([[0, 0.02], [0.085, 0.002]], 6), s * (0.17 - i * 0.014), 0.3 + i * 0.1, 0.04, HORN); t.rotation.x = Math.PI / 2; } const tongue = add(loft([[0, 0.07, 0.02], [0.55, 0.05, 0.015], [0.7, 0.005, 0.005]], 10), 0, 0.05, 0.045, 0xc2475a); tongue.rotation.x = 0.06; });
+  b.gullet = bossPart(b, (add, shine) => { shine(new THREE.SphereGeometry(0.13, 12, 8), FIRE, 0, 0.32, -0.08); });
+  b.legs = [0, 1, 2, 3].map((i) => [bossPart(b, (add) => { add(scaly([[-0.15, 0.16], [0.05, i > 1 ? 0.34 : 0.27], [0.5, i > 1 ? 0.27 : 0.21], [0.9, 0.14]])); }), bossPart(b, (add) => { add(scaly([[-0.1, 0.13], [0.1, 0.17], [0.6, 0.12], [0.85, 0.13]])); add(sculpt([[0.78, 0.13, 0.17, -0.02], [0.88, 0.17, 0.27, -0.09], [0.95, 0.15, 0.26, -0.1]], { n: 14, color: RED }), 0, 0, 0); for (let k = -1; k < 2; k++) { const c = add(loft([[0, 0.045], [0.2, 0.004]], 7), k * 0.1, 0.9, -0.3, HORN); c.rotation.x = -Math.PI / 2 + 0.35; } })]);
+  b.wings = {};
+  for (const side of SIDES) {
+    b.wings[side] = [bossPart(b, (add) => { add(loft([[0, 0.13], [0.3, 0.1], [2.2, 0.075]], 10), 0, 0, 0, DEEP); }), bossPart(b, (add) => { add(loft([[-0.04, 0.09], [0.3, 0.07], [3, 0.02]], 9), 0, 0, 0, DEEP); const c = add(loft([[0, 0.05], [0.3, 0.004]], 7), 0, 0.02, 0, HORN); c.rotation.x = -0.9; })];
+    // The skin of the wing is stretched between the bones, and moves with them
+    const g = new THREE.BufferGeometry(), n = 9, index = [], col = new Float32Array(n * 2 * 3), c = new THREE.Color();
+    for (let i = 0; i < n - 1; i++) index.push(i, i + 1, n + i, i + 1, n + i + 1, n + i);
+    for (let i = 0; i < n * 2; i++) { c.set(i < n ? 0x8e2a24 : 0xc4583a).multiplyScalar(i % 4 === 0 ? 0.72 : 1); col.set([c.r, c.g, c.b], i * 3); }
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(index);
+    const m = new THREE.Mesh(g, toon({ vertexColors: true, side: THREE.DoubleSide })); m.frustumCulled = false; b.root.add(m);
+    b.wings[side].push(m);
+  }
+  b.dead = new THREE.Group(); // X eyes
+  for (const s of [-1, 1]) for (const r of [-1, 1]) { const x = part(new THREE.BoxGeometry(0.02, 0.17, 0.035), new THREE.MeshBasicMaterial({ color: 0x160a06 }), b.dead); x.position.set(s * 0.315, 0.24, 0.15); x.rotation.x = r * 0.78; }
+  b.dead.visible = false; b.root.add(b.dead);
+  return b;
+}
+// Points along a smooth curve with one bend in it
+const curve = (a, m, c, t) => V().copy(a).multiplyScalar((1 - t) * (1 - t)).addScaledVector(m, 2 * t * (1 - t)).addScaledVector(c, t * t);
+function poseDragon(f, dt) {
+  const b = f.body, { act, at, time } = f, turn = yawTurn(f.yaw + (f.spin || 0)), world = (v) => v.applyQuaternion(turn).add(f.pos).add(V(0, f.up, 0)), local = (p) => V().subVectors(p, f.pos).add(V(0, -f.up, 0)).applyQuaternion(Q().copy(turn).invert()), j = b.j;
+  const walk = act === 'walk' ? Math.min(1, f.going) : 0, step = f.walked * 1.5, air = clamp(f.up / 1.2, 0, 1), flat = act === 'stun' ? smooth(0, 0.7, at) * (1 - smooth(5.7, 6.5, at)) : act === 'die' ? smooth(0, 1.1, at) : 0;
+  const low = 1.05 * flat, breathe = Math.sin(time * 1.7) * 0.03;
+  const chest = V(0, 1.95 - low + breathe, -0.95), rump = V(Math.sin(step) * 0.06 * walk, 1.75 - low + breathe * 0.6, 1.25);
+  // Where the head wants to be
+  let head = V(Math.sin(time * 0.7) * 0.25, 3.05 + Math.sin(time * 1.1) * 0.08 - walk * 0.25, -2.85), jaw = 0.06 + 0.03 * Math.sin(time * 1.7), glow = 0;
+  const aim = f.aim ? local(f.aim) : V(0, 1.4, -6), noseTo = V().copy(aim);
+  if (act === 'bite') { const back = smooth(0, 0.6, at) * (1 - smooth(0.72, 0.86, at)), out = smooth(0.72, 0.86, at) * (1 - smooth(1.05, 1.7, at)), to = V(aim.x, 0, aim.z), d = clamp(to.length() - 0.7, 2, 4.3); to.normalize().multiplyScalar(d).setY(1.35); head.lerp(V(0, 3.4, -2.0), back).lerp(to, out); jaw = 0.75 * back + (out > 0.9 ? 0.05 : 0.6 * out); }
+  else if (act === 'breath') { const k = smooth(0, 0.8, at) * (1 - smooth(3.2, 3.7, at)); head.lerp(V(clamp(aim.x * 0.12, -0.6, 0.6), 2.7, at < 1.1 ? -2.1 : -3.0), k); jaw = at > 1 && at < 3.3 ? 0.6 : 0.15; glow = smooth(0.1, 1, at) * (1 - smooth(3.2, 3.6, at)); }
+  else if (act === 'roar' || (act === 'rise' && at > 2.5)) { const k = act === 'rise' ? 1 : smooth(0, 0.4, at) * (1 - smooth(1.7, 2.2, at)); head.lerp(V(0, 4.1, -2.0), k); noseTo.lerp(V(0, 9, -9), k); jaw = 0.75 * k; }
+  else if (act === 'tail') { head.lerp(V(0, 2.5, -2.7), smooth(0, 0.4, at)); }
+  if (air) { head.lerp(V(0, 2.4, -3.3), air); if (act === 'fly' && f.spit > 0) { jaw = 0.6; glow = 1; } }
+  if (flat) { head.lerp(V(Math.sin(time * 0.8) * 0.05 * (act === 'stun' ? 1 : 0) + 0.35, 0.33, -3.75), flat); noseTo.lerp(V(0.6, 0.25, -9), flat); jaw = 0.3 * flat; }
+  const base = V(0, 2.2 - low + breathe, -1.55), bend = V(0, Math.max(base.y + 0.5, head.y + 0.45) - flat * 1.1, -1.9 - (head.z < -3.4 ? 0.7 : 0));
+  j[1].copy(world(V().copy(chest))); j[2].copy(world(V().copy(rump))); j[NECK0].copy(world(V().copy(base))); j[0].copy(world(V().copy(head))); j[NECK1].copy(world(curve(base, bend, head, 0.5)));
+  const down = V(0, -1, 0), up = V(0, 1, 0).applyQuaternion(turn);
+  { const a = world(V(0, 1.72 - low + breathe, 1.45)), e = world(V(0, 2.08 - low + breathe, -1.4)); between(b.trunk, a, e, down, 2.45); }
+  b.torsoTurn.copy(turn);
+  let last = world(V().copy(base)).add(V(0, -0.08, 0));
+  b.neck.forEach((p, i) => { const q = world(curve(base, bend, head, (i + 1) / NECK_PARTS)); between(p, last, q, down, 0.5); last = q; });
+  // Head
+  const nose = V().subVectors(noseTo, head).normalize(), side = clamp(nose.x, -0.75, 0.75); nose.set(side, clamp(nose.y, -0.55, 0.75), -Math.sqrt(Math.max(0.1, 1 - side * side))).normalize();
+  const noseW = V().copy(nose).applyQuaternion(turn), hq = facing(noseW, down), roll = act === 'die' ? 0.9 * flat : 0;
+  if (roll) hq.multiply(Q().setFromAxisAngle(UP, roll));
+  setPart(b.skull, j[0], hq); setPart(b.gullet, j[0], hq); b.gullet.glow.scale.setScalar(0.01 + glow * (1.3 + Math.sin(time * 30) * 0.15));
+  setPart(b.jaw, V(0, 0.0, -0.13).applyQuaternion(hq).add(j[0]), Q().copy(hq).multiply(Q().setFromAxisAngle(V(1, 0, 0), -jaw)));
+  b.dead.visible = act === 'die'; b.dead.position.copy(j[0]); b.dead.quaternion.copy(hq);
+  j[SNOUT].copy(j[0]).addScaledVector(noseW, 0.85);
+  // Tail
+  const sway = Math.sin(time * 1.1) * 0.7 * (1 - flat) + Math.sin(step) * 0.4 * walk, whip = act === 'tail' ? smooth(0.2, 0.7, at) * (1 - smooth(1.5, 2, at)) : 0, t0 = V(0, 1.68 - low, 1.5);
+  const t1 = V(sway * 0.3, 1.2 - low * 0.8 - whip * 0.3, 3.4), t2 = V(sway * 1.5 * (1 - whip), 0.45 + 0.25 * Math.sin(time * 1.3) * (1 - flat) + whip * 0.4 - flat * 0.25 + air * 0.6, 5.6);
+  last = world(V().copy(t0));
+  b.tail.forEach((p, i) => { const q = world(curve(t0, t1, t2, (i + 1) / TAIL_PARTS)); between(p, last, q, down, 0.55); last = q; });
+  j[TAIL0].copy(world(curve(t0, t1, t2, 0.33))); j[TAIL1].copy(world(curve(t0, t1, t2, 0.67))); j[TAIL2].copy(world(V().copy(t2)));
+  // Legs
+  [[-1, 0], [1, 0], [-1, 1], [1, 1]].forEach(([s, rear], i) => {
+    const ph = step + (s > 0 ? Math.PI : 0) + rear * 1.6, hipAt = V(s * (rear ? 0.6 : 0.55), (rear ? 1.6 : 1.7) - low, rear ? 1.1 : -0.95), foot = V(s * (rear ? 0.8 : 0.72) + s * flat * 0.5, 0.05 + Math.max(0, Math.cos(ph)) * 0.26 * walk, (rear ? 1.15 : -1.05) - Math.sin(ph) * -0.45 * walk - flat * (rear ? -0.3 : 0.5));
+    if (air) foot.lerp(V(s * 0.5, 0.75, rear ? 1.9 : -0.35), air);
+    const knee = findJoint(hipAt, foot, 0.9, 0.95, V(s * 0.35, 0, rear ? -1 : 1)), a = world(hipAt), k = world(knee), e = world(foot), f1 = V(0, 0, -1).applyQuaternion(turn);
+    between(b.legs[i][0], a, k, f1, 0.9); between(b.legs[i][1], k, e, f1, 0.95);
+    j[rear ? (s < 0 ? 21 : 22) : (s < 0 ? 9 : 10)].copy(a); j[rear ? (s < 0 ? 13 : 14) : (s < 0 ? 11 : 12)].copy(e);
+  });
+  // Wings: folded on the ground, wide open to fly, roar or threaten
+  const show = act === 'roar' || act === 'rise' ? 1 : act === 'breath' ? 0.4 : act === 'tail' ? 0.5 : flat ? 0.45 * flat : f.angry ? 0.18 : 0, open = Math.max(air, show * (act === 'roar' ? smooth(0, 0.4, at) * (1 - smooth(1.7, 2.2, at)) : 1)), beat = Math.sin(time * (f.up > 0.3 ? 7.5 : 1.7)) * (air ? 1 : 0.06);
+  b.open = (b.open ?? 0) + (open - (b.open ?? 0)) * (1 - Math.exp(-7 * Math.max(dt, 0)));
+  for (const h of SIDES) {
+    const s = sign[h], i = s < 0 ? 0 : 1, o = b.open, root = V(s * 0.5, 2.5 - low, -0.75), elbow = V(s * 0.95, 3.35 - low, 0.55).lerp(V(s * 2.35, 3.35 + beat * 0.75 - low * 1.5, -0.55), o), tip = V(s * 1.15, 2.05 - low * 0.7, 3.1).lerp(V(s * 5, 3.0 + beat * 2.1 - low * 2, 0.75), o), tuck = V(s * 0.55, 1.95 - low, 1.35);
+    const trail = [tuck, V().copy(tuck).lerp(elbow, 0.35).add(V(0, -0.45, 0.9 * o + 0.3)), V().copy(tip).lerp(tuck, 0.45).add(V(0, -0.1, 0.9 * o)), V().copy(tip).lerp(tuck, 0.12).add(V(0, 0, 0.35 * o)), tip];
+    const A = world(V().copy(root)), E = world(V().copy(elbow)), T = world(V().copy(tip)), [arm, finger, skin] = b.wings[h];
+    between(arm, A, E, down, 2.2); between(finger, E, T, down, 3);
+    j[3 + i].copy(A); j[5 + i].copy(E); j[7 + i].copy(T);
+    const P = skin.geometry.attributes.position.array, N = skin.geometry.attributes.normal.array, n = 9, topAt = (u) => u < 0.4 ? V().copy(A).lerp(E, u / 0.4) : V().copy(E).lerp(T, (u - 0.4) / 0.6), w = trail.map((p) => world(V().copy(p)));
+    for (let k = 0; k < n; k++) { const u = k / (n - 1), a = topAt(u), v = u * 4, q = Math.min(3, Math.floor(v)), c = V().copy(w[q]).lerp(w[q + 1], v - q).lerp(a, 0.16 * Math.abs(Math.sin(u * Math.PI * 4))); P.set([a.x, a.y, a.z], k * 3); P.set([c.x, c.y, c.z], (n + k) * 3); }
+    const nn = V().crossVectors(V().subVectors(E, A), V().subVectors(w[1], A)).normalize(); if (nn.y < 0) nn.multiplyScalar(-1);
+    for (let k = 0; k < n * 2; k++) N.set([nn.x, nn.y, nn.z], k * 3);
+    skin.geometry.attributes.position.needsUpdate = skin.geometry.attributes.normal.needsUpdate = true;
+  }
+  const foot = Math.floor(step / Math.PI); if (walk > 0.5 && foot !== f.foot) { f.foot = foot; stepSound(j[foot % 2 ? 11 : 12]); }
+}
+function stepSound(at) {
+  sound('step', at);
+  for (let i = 0; i < 6; i++) { const a = i + Math.random(); addSpark(V(at.x + Math.sin(a) * 0.35, 0.05, at.z + Math.cos(a) * 0.35), V(Math.sin(a) * 1.1, 0.5, Math.cos(a) * 1.1), new THREE.Color(0xb8a78c), 0.4, 2); }
+  if (at.distanceTo(eyePos) < 6) for (const s of SIDES) buzz(myHands[s], 0.25, 50);
+}
+
+// ----- Putting them in the list -----
+const bossOf = {};
+for (const kind in BOSSES) {
+  const f = makeFighter(fighters.length, -1), spec = BOSSES[kind];
+  Object.assign(f, { boss: kind, info: spec, type: { name: spec.name, style: 'boss', reach: 3, poise: 99, look: {} }, body: newBoss(), act: 'walk', at: 0, serial: 0, going: 0, walked: 0, foot: 0, up: 0, spin: 0, rest: 0, crack: 0, slow: 0, spit: 0, angry: false, aim: null, hurtDone: -1, ready: false });
+  bossOf[kind] = f;
+  fighters.push(f);
+}
+// The model is only built when someone first goes to that map
+function readyBoss(kind) { const f = bossOf[kind]; if (f.ready) return f; f.ready = true; scene.remove(f.body.root); f.body = kind === 'golem' ? makeGolem() : makeDragon(); return f; }
+function setAct(f, act) { f.act = act; f.at = 0; f.was = -0.001; f.serial = (f.serial + 1) % 900; f.hurtDone = -1; }
+function spawnBoss() {
+  const f = readyBoss(map.boss), [x, z] = f.info.start;
+  f.maxHealth = f.info.health * LEVELS[rules.level].health * (1 + friends.size * 0.6) * (rules.sandbox ? 1 : 1 + (wave - 1) * 0.25);
+  Object.assign(f, { health: f.maxHealth, yaw: Math.PI, going: 0, walked: 0, up: f.boss === 'dragon' ? 14 : 0, spin: 0, crack: 0, slow: 0, rest: 1, angry: false, rubble: null, waiting: [], flown: 6, aim: V(eyePos.x, eyePos.y, eyePos.z) });
+  f.pos.set(x, 0, z);
+  enter(f, 'walk');
+  setAct(f, 'rise');
+}
+
+// ----- What hits them, and where -----
+function touchBoss(f, a, b, r) {
+  const j = f.body.j, move = V().subVectors(b, a), len2 = move.lengthSq();
+  if (f.act === 'rise' && f.at < 2.4 || V().copy(f.pos).setY(f.pos.y + f.up + 2).distanceTo(V().copy(a).addScaledVector(move, len2 > 1e-9 ? clamp(V().copy(f.pos).setY(f.up + 2).sub(a).dot(move) / len2, 0, 1) : 0)) > 8) return null;
+  let best = null, bestGap = 0;
+  for (const [zone, from, to, size, steps] of f.boss === 'golem' ? GOLEM_SHAPES : DRAGON_SHAPES) for (let i = 0; i < steps; i++) {
+    const c = V().lerpVectors(j[from], j[to], steps > 1 ? i / (steps - 1) : 0), t = len2 > 1e-9 ? clamp(V().subVectors(c, a).dot(move) / len2, 0, 1) : 1, point = V().copy(a).addScaledVector(move, t), gap = point.distanceTo(c) - size - r;
+    if (gap < 0 && gap - (zone === 1 ? 0.35 : 0) < bestGap) { bestGap = gap - (zone === 1 ? 0.35 : 0); best = { zone, high: false, ends: [from, to], centre: c, point, size }; }
+  }
+  return best;
+}
+// What it looks like when a weapon lands. Only whoever hit it runs this
+function bossStruck(f, hit, out, w) {
+  const at = V().copy(hit.centre).addScaledVector(out, hit.size), near = f.body.j[hit.ends[0]].distanceTo(at) < f.body.j[hit.ends[1]].distanceTo(at) ? hit.ends[0] : hit.ends[1], off = V().subVectors(at, f.body.j[near]).applyQuaternion(yawTurn(-f.yaw)), spot = () => V().copy(off).applyQuaternion(yawTurn(f.yaw)).add(f.body.j[near]);
+  if (f.boss === 'golem') {
+    burst(at, hit.zone === 1 ? 0xffc85a : 0xb0a894, 14, 3); burst(at, 0xffd27a, w ? 6 : 2, 3.4);
+    sound(hit.zone === 1 ? 'crack' : w?.sharp ? 'clang' : 'thud', at);
+    if (hit.zone === 1) bleed(f, 'b' + f.nextWound++ % 6, spot, 9, 0xffa52e); // its heart leaks glowing amber
+  } else {
+    sound(w?.sharp ? 'slice' : 'thud', at);
+    if (w?.sharp) { spray(at, out, 12, 3); bleed(f, 'b' + f.nextWound++ % 8, spot, 11); } else { burst(at, 0xffffff, 8, 2); fewDrops(at); }
+  }
+}
+function bossHit(f, { dir, zone = 0, damage, blunt = 0, flags = 0 }) { // host only
+  if (f.act === 'die' || f.act === 'rise' || f.state === 'down') return;
+  const down = f.act === 'stun';
+  if (f.boss === 'golem') damage *= zone === 1 ? (down ? 2.4 : 1.6) : blunt > 0 ? 1 : flags & SHARP ? 0.35 : 0.65; // blades hardly scratch stone
+  else damage *= zone === 1 ? (down ? 2 : 1.4) : zone === 2 || zone === 3 ? 0.8 : 0.9;
+  f.health -= damage;
+  f.body.blink = 0.14;
+  if (flags & FREEZE) f.slow = 3;
+  if (performance.now() - (f.dropped || 0) > 200) { f.dropped = performance.now(); effect(f.boss === 'golem' ? 'chips' : 'drops', V().copy(f.body.j[[1, 0, 5, 6, 11, 12][zone]]).addScaledVector(dir, -0.3)); }
+  if (f.health <= 0) { f.health = 0; f.crack = 0; setAct(f, 'die'); enter(f, 'down'); return; }
+  if (down) return;
+  f.crack += damage * (zone === 1 ? 1.3 : zone > 3 ? 1.6 : 0.8) + (flags & SHOCK ? 14 : 0) + (flags & KNOCK ? 12 : 0);
+  if (f.crack > f.info.tough) { f.crack = 0; setAct(f, 'stun'); return; }
+  if (!f.angry && f.health < f.maxHealth * 0.5 && !f.up) { f.angry = true; setAct(f, 'roar'); }
+}
+
+// ----- Rings of dust, falling rocks and fire -----
+const shocks = [], lobs = [], shockMeshes = Array.from({ length: 5 }, () => { const m = part(new THREE.TorusGeometry(1, 0.05, 6, 44), new THREE.MeshBasicMaterial({ color: 0xe6d2a4, transparent: true, opacity: 0.8 })); m.rotation.x = Math.PI / 2; m.visible = false; return m; });
+const markMeshes = Array.from({ length: 12 }, () => { const m = part(new THREE.TorusGeometry(1, 0.035, 5, 30), new THREE.MeshBasicMaterial({ color: 0xff4a2a, transparent: true, opacity: 0.85 })); m.rotation.x = Math.PI / 2; m.visible = false; return m; });
+const lobMeshes = Array.from({ length: 12 }, (_, i) => { const m = part(chunk([[-0.42, 0.18, 0.18], [-0.2, 0.42, 0.4], [0.15, 0.45, 0.43], [0.42, 0.2, 0.2]], 0x8b8475, 8, 0.2), bakedPaint); m.visible = false; const g = part(new THREE.SphereGeometry(0.3, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff9a2a })); g.visible = false; return { rock: m, fire: g }; });
+const flames = Array.from({ length: 22 }, () => { const m = part(new THREE.SphereGeometry(1, 10, 7), new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity: 0.8, depthWrite: false })); m.visible = false; return { m, vel: V(), life: 0 }; });
+let nextFlame = 0;
+// Is something solid and tall between two spots on the floor?
+const covered = (ax, az, bx, bz) => tables.some((t) => t.height > 1.15 && inTheWay(t, ax, az, bx, bz, 0.05));
+function shockWave(at, far, hurt, speed = 7) { shocks.push({ x: at.x, z: at.z, r: 0.4, far, hurt, speed, done: false }); if (shocks.length > 5) shocks.shift(); sound('boom', at); burst(V(at.x, 0.1, at.z), 0xc9b38a, 30, 4.5); if (at.distanceTo(eyePos) < 11) for (const s of SIDES) buzz(myHands[s], 0.8, 160); }
+// kind 0: a thrown rock, 1: a ball of fire, 2: a rock falling from above
+function lob(kind, from, to, time, share = true) {
+  if (lobs.length >= 12) return;
+  lobs.push({ kind, from: V().copy(from), to: V(to.x, 0, to.z), t: 0, time, size: kind === 1 ? 1.35 : 1.25 });
+  sound(kind === 1 ? 'fire' : 'gust', from);
+  if (share && net.mode === 'host') tellAll({ t: 'lob', k: kind, p: pack(from), to: pack(V(to.x, 0, to.z)), d: r3(time) });
+}
+const bossDamage = (n) => n * LEVELS[rules.level].damage / 14;
+// Being hit by a boss. A shield held in the way takes most of it
+function bossHurtsMe(amount, from) {
+  let left = bossDamage(amount);
+  for (const side of SIDES) { const h = myHands[side], o = h.held; if (o?.weapon?.shield && !h.arriving && gapBetween(from, V(eyePos.x, eyePos.y - 0.35, eyePos.z), o.pos, o.pos).gap < 0.42) { left *= 0.25; burst(o.pos, 0xffd27a, 12, 3); sound('clang', o.pos); buzz(h, 1, 160); break; } }
+  hurtMe(left);
+}
+function updateBossDangers(dt) {
+  shockMeshes.forEach((m, i) => { const s = shocks[i]; m.visible = !!s; if (s) { m.position.set(s.x, 0.12, s.z); m.scale.set(s.r, s.r, 1 + s.r * 0.3); m.material.opacity = 0.85 * (1 - s.r / s.far); } });
+  for (let i = shocks.length - 1; i >= 0; i--) {
+    const s = shocks[i];
+    s.r += s.speed * dt;
+    if (dt > 0) for (let k = 0; k < 4; k++) { const a = Math.random() * 7; addSpark(V(s.x + Math.sin(a) * s.r, 0.05, s.z + Math.cos(a) * s.r), V(Math.sin(a) * 2, 1.3, Math.cos(a) * 2), new THREE.Color(0xd9c39a), 0.35, 4); }
+    const d = Math.hypot(eyePos.x - s.x, eyePos.z - s.z);
+    if (!s.done && Math.abs(d - s.r) < 0.45) { s.done = true; if (!covered(s.x, s.z, eyePos.x, eyePos.z)) bossHurtsMe(s.hurt, V(s.x, 0.4, s.z)); }
+    if (s.r > s.far) shocks.splice(i, 1);
+  }
+  for (const [i, m] of lobMeshes.entries()) { const l = lobs[i], ring = markMeshes[i]; m.rock.visible = !!l && l.kind !== 1; m.fire.visible = !!l && l.kind === 1; ring.visible = !!l; if (!l) continue; ring.position.set(l.to.x, 0.03, l.to.z); ring.scale.setScalar(l.size * (1.5 - 0.5 * l.t / l.time)); ring.material.opacity = 0.35 + 0.5 * (l.t / l.time); }
+  for (let i = lobs.length - 1; i >= 0; i--) {
+    const l = lobs[i], u = Math.min(1, l.t / l.time), at = V().copy(l.from).lerp(l.to, u), m = lobMeshes[i];
+    at.y = l.kind === 2 ? l.from.y * (1 - u * u) + 0.3 * u : l.from.y * (1 - u) + 0.3 * u + Math.sin(u * Math.PI) * (l.kind ? 0.6 : 2.2);
+    if (m) { const o = l.kind === 1 ? m.fire : m.rock; o.position.copy(at); if (l.kind !== 1) o.quaternion.setFromAxisAngle(V(0.6, 0.3, 0.74), l.t * 6); }
+    l.t += dt;
+    if (l.kind === 1 && dt > 0) burst(at, Math.random() < 0.5 ? 0xff8a2a : 0xffd23a, 2, 0.8);
+    if (l.t < l.time) continue;
+    burst(V(l.to.x, 0.3, l.to.z), l.kind === 1 ? 0xff8a2a : 0xb0a894, 34, 5); sound(l.kind === 1 ? 'fire' : 'boom', l.to);
+    if (Math.hypot(eyePos.x - l.to.x, eyePos.z - l.to.z) < l.size) bossHurtsMe(l.kind === 1 ? 24 : 28, V(l.to.x, 3, l.to.z));
+    lobs.splice(i, 1);
+  }
+  for (const p of flames) {
+    if (p.life <= 0) { p.m.visible = false; continue; }
+    p.life -= dt;
+    const u = 1 - p.life / 0.8;
+    p.m.position.addScaledVector(p.vel, dt); if (p.m.position.y < 0.15) { p.m.position.y = 0.15; p.vel.y = Math.abs(p.vel.y) * 0.3; }
+    p.m.scale.setScalar(0.1 + u * 0.52); p.m.material.opacity = 0.75 * (1 - u); p.m.material.color.set(u < 0.2 ? 0xffd25a : u < 0.5 ? 0xff9a2a : 0xd9481c); p.m.visible = p.life > 0 && p.m.position.distanceTo(eyePos) > 0.55 + p.m.scale.x; // never right in your eyes
+  }
+}
+
+// ----- What they decide to do (host only) -----
+function bossThink(f, dt) {
+  const spec = f.info, slow = LEVELS[rules.level].slow, pace = (f.angry ? 1.3 : 1) * (f.slow > 0 ? 0.45 : 1);
+  let goal = null, distance = 99;
+  for (const p of targets()) { const d = Math.hypot(p.x - f.pos.x, p.z - f.pos.z); if (d < distance) { goal = p; distance = d; } }
+  if (goal && f.act !== 'stun') { f.aim ??= V(); f.aim.lerp(goal, 1 - Math.exp(-(f.act === 'breath' ? 1.5 : f.act === 'bite' && f.at > 0.62 ? 0 : 7) * dt)); }
+  const want = Math.atan2(f.pos.x - (f.aim?.x ?? 0), f.pos.z - (f.aim?.z ?? 0)), diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw)), turnBy = (rate) => { f.yaw += clamp(diff, -rate * dt, rate * dt); };
+  const end = spec.long[f.act];
+  if (f.act === 'walk') {
+    f.flown = Math.max(0, (f.flown || 0) - dt); f.rest -= dt * pace;
+    turnBy(spec.turn * pace);
+    const go = goal && rules.fight && distance > spec.near && Math.abs(diff) < 0.9;
+    f.going = clamp(f.going + (go ? 2.5 : -4) * dt, 0, 1);
+    if (go) { const s = spec.speed * pace * f.going * dt; f.pos.add(V(0, 0, -s).applyQuaternion(yawTurn(f.yaw))); f.walked += s; bossRoom(f); }
+    if (!goal || !rules.fight || f.rest > 0 || Math.abs(diff) > 0.7) return;
+    const r = Math.random();
+    if (f.boss === 'golem') {
+      if (f.angry && r < 0.2) setAct(f, 'rain');
+      else if (distance < 3.5) setAct(f, r < 0.5 ? 'punch' : r < 0.72 ? 'stomp' : 'slam');
+      else if (distance < 6.5) { if (r < 0.7) setAct(f, r < 0.45 ? 'slam' : 'throw'); else f.rest = 0.6; }
+      else if (r < 0.65) setAct(f, 'throw'); else f.rest = 1;
+    } else if (f.flown <= 0 && r < 0.4) setAct(f, 'fly');
+    else if (distance < 4.9) setAct(f, r < 0.62 ? 'bite' : r < 0.82 ? 'tail' : 'breath');
+    else if (distance < 9.5) { if (r < 0.75) setAct(f, 'breath'); else f.rest = 0.7; } else f.rest = 0.8;
+    return;
+  }
+  f.going = 0;
+  if (f.act === 'breath') turnBy(0.6); else if ((f.act === 'throw' || f.act === 'punch' || f.act === 'bite') && f.at < 0.8) turnBy(spec.turn);
+  const past = (t) => f.was < t && f.at >= t, someone = () => { const l = targets(); return l[Math.floor(Math.random() * l.length)]; };
+  if (f.act === 'throw' && past(1.25) && f.aim) lob(0, V(0, 4.6, -1.2).applyQuaternion(yawTurn(f.yaw)).add(f.pos), f.aim, clamp(distance / 8, 0.7, 1.5));
+  if (f.act === 'rain') for (let i = 0; i < 3; i++) if (past(0.75 + i * 0.7)) for (let k = 0; k < 2 + friends.size; k++) { const t = k ? V((Math.random() - 0.5) * 16, 0, (Math.random() - 0.5) * 16) : someone(); if (t) lob(2, V(t.x, 11, t.z), t, 1.25); }
+  if (f.act === 'fly') {
+    // Take off, circle the yard dropping fire, then land
+    const { at } = f; f.up = smooth(0, 1.4, at) * 5.2 * (1 - smooth(8.4, 9.7, at));
+    if (at > 1.2 && at < 8.4) { const a = Math.atan2(f.pos.x, f.pos.z) + 0.75 * dt * pace, to = V(Math.sin(a) * 8.2, 0, Math.cos(a) * 8.2), old = V().copy(f.pos); f.pos.lerp(to, 1 - Math.exp(-1.6 * dt)); const way = V().subVectors(f.pos, old); if (way.lengthSq() > 1e-7) { const w = Math.atan2(-way.x, -way.z); f.yaw += Math.atan2(Math.sin(w - f.yaw), Math.cos(w - f.yaw)) * (1 - Math.exp(-3 * dt)); } }
+    else if (at >= 8.4) { turnBy(2.5); bossRoom(f); }
+    for (let i = 0; i < 7; i++) if (past(1.8 + i * 0.95)) { const t = someone(); if (t) { f.spit = 0.4; lob(1, f.body.j[SNOUT], V(t.x + (Math.random() - 0.5) * 0.8, 0, t.z + (Math.random() - 0.5) * 0.8), 1.05); } }
+  } else if (f.act === 'rise' && f.boss === 'dragon') f.up = 14 * (1 - smooth(0, 2.2, f.at));
+  else f.up = Math.max(0, f.up - (4 + f.up * 2) * dt); // knocked out of the air
+  if (f.at >= end) {
+    if (f.act === 'die') { enter(f, 'off'); burst(V(f.pos.x, 0.8, f.pos.z), 0xffe08a, 50, 4); return; }
+    if (f.act === 'fly') f.flown = 13;
+    f.up = 0; f.spin = 0;
+    f.rest = (f.act === 'stun' ? 0.5 : 0.55 + Math.random() * 0.7) * slow;
+    setAct(f, 'walk');
+  }
+}
+// They stay in the yard, go round pillars and kick tables over
+function bossRoom(f) {
+  for (const t of tables) { if (t.home || t.height < 0.95) continue; const dx = f.pos.x - t.x, dz = f.pos.z - t.z, ox = t.hx + 1 - Math.abs(dx), oz = t.hz + 1 - Math.abs(dz); if (ox <= 0 || oz <= 0) continue; if (ox < oz) f.pos.x += ox * (dx < 0 ? -1 : 1); else f.pos.z += oz * (dz < 0 ? -1 : 1); }
+  f.pos.x = clamp(f.pos.x, -ARENA + 1.6, ARENA - 1.6); f.pos.z = clamp(f.pos.z, -ARENA + 1.6, ARENA - 1.6);
+  const way = V(0, 0, -1).applyQuaternion(yawTurn(f.yaw));
+  for (const t of flipTables) if (t.angle < 0.05 && Math.hypot(clamp(f.pos.x, t.home.x - t.home.hx, t.home.x + t.home.hx) - f.pos.x, clamp(f.pos.z, t.home.z - t.home.hz, t.home.z + t.home.hz) - f.pos.z) < 1.5) { pushTable(t, V(Math.sign(t.home.x - f.pos.x) || way.x, 0, Math.sign(t.home.z - f.pos.z) || way.z), 5); }
+  for (const o of fighters) if (!o.boss && alive(o) && Math.hypot(o.pos.x - f.pos.x, o.pos.z - f.pos.z) < 1.5) { const d = V(o.pos.x - f.pos.x, 0, o.pos.z - f.pos.z).normalize(); o.pos.x = f.pos.x + d.x * 1.5; o.pos.z = f.pos.z + d.z * 1.5; }
+}
+
+// ----- Every frame, for everyone -----
+function updateBoss(f, dt) {
+  const b = f.body;
+  b.root.visible = f.state !== 'off';
+  if (f.state === 'off') { f.bar && (f.bar.visible = false); return; }
+  f.was = f.at; f.time += dt; f.t += dt; b.blink = Math.max(0, b.blink - dt); f.slow = Math.max(0, f.slow - dt); f.spit = Math.max(0, f.spit - dt);
+  if (dt > 0) {
+    f.at += dt * (f.angry && !['stun', 'die', 'rise', 'roar'].includes(f.act) ? 1.2 : 1) * (f.slow > 0 ? 0.6 : 1);
+    if (net.mode !== 'client') { bossThink(f, dt); if (f.state === 'off') { b.root.visible = false; return; } }
+    else if (f.goal) { const k = 1 - Math.exp(-12 * dt), g = f.goal, old = V().copy(f.pos); f.pos.x += (g.x - f.pos.x) * k; f.pos.z += (g.z - f.pos.z) * k; f.yaw += Math.atan2(Math.sin(g.yaw - f.yaw), Math.cos(g.yaw - f.yaw)) * k; f.up += (g.up - f.up) * k; f.aim ??= V(); f.aim.lerp(g.aim, k); const s = f.act === 'walk' ? old.distanceTo(f.pos) : 0; f.walked += s; f.going += (Math.min(1, s / dt * 1.6) - f.going) * k; }
+    f.spin = f.act === 'tail' ? smooth(0.7, 1.45, f.at) * Math.PI * 2 : 0;
+  }
+  b.paint.color.set(b.blink > 0 ? 0xffb0a0 : f.slow > 0 ? 0xa8d8ff : 0xffffff);
+  b.shine.color.set(f.boss === 'golem' ? f.act === 'die' ? 0x4a3a2a : f.angry ? 0xff7a4a : f.act === 'stun' && Math.sin(f.time * 9) > 0 ? 0xffffff : 0xffe2b0 : 0xffffff);
+  if (f.rubble) updateRubble(f, dt);
+  else {
+    (f.boss === 'golem' ? poseGolem : poseDragon)(f, dt);
+    f.neck.copy(b.j[1]); f.headPos.copy(b.j[0]); b.head.position.copy(b.j[0]);
+    if (f.boss === 'golem' && f.act === 'die') fallApart(f);
+  }
+  if (dt > 0) bossEvents(f, dt);
+  showBossBar(f);
+}
+function bossEvents(f, dt) {
+  const j = f.body.j, past = (t) => f.was < t && f.at >= t, { act, at } = f, chest = V(eyePos.x, eyePos.y - 0.4, eyePos.z), gapTo = (a, b) => gapBetween(a, b, eyePos, V(eyePos.x, Math.max(0.6, eyePos.y - 0.9), eyePos.z)).gap;
+  const once = (amount, from) => { if (f.hurtDone === f.serial) return; f.hurtDone = f.serial; bossHurtsMe(amount, from); };
+  if (act === 'roar' && past(0.25) || act === 'rise' && past(f.boss === 'golem' ? 2.6 : 2.5)) { sound('roar', f.neck); for (const s of SIDES) buzz(myHands[s], 0.6, 500); }
+  if (act === 'rise') { if (f.boss === 'golem') { if (Math.random() < dt * 9) { sound('thud', f.pos); burst(V(f.pos.x + (Math.random() - 0.5) * 2, 0.3, f.pos.z + (Math.random() - 0.5) * 2), 0xb0a894, 8, 2); } } else if (past(2.15)) shockWave(f.pos, 4, 0); }
+  if (act === 'stun' && past(0.45)) { sound(f.boss === 'golem' ? 'crack' : 'roar', f.neck); sound('boom', f.pos); burst(V(f.pos.x, 0.2, f.pos.z), 0xc9b38a, 40, 5); for (const s of SIDES) buzz(myHands[s], 1, 250); }
+  if (act === 'punch' && at > 0.84 && at < 1.12) { const i = f.serial % 2 ? 8 : 7; if (gapTo(j[i - 2], j[i]) < 0.68) once(32, j[i]); }
+  if (act === 'punch' && past(0.98)) sound('gust', j[7]);
+  if (act === 'slam' && past(1.15)) shockWave(V().copy(j[7]).lerp(j[8], 0.5), f.angry ? 9 : 7.5, 24);
+  if (act === 'stomp' && past(0.75)) shockWave(j[14], 4.6, 20, 8);
+  if (act === 'rain') for (let i = 0; i < 3; i++) if (past(0.7 + i * 0.7)) { sound('boom', f.pos); burst(V().copy(j[7]).lerp(j[8], 0.5), 0xc9b38a, 14, 3); }
+  if (act === 'bite') { if (past(0.72)) sound('roar', j[0]); if (at > 0.76 && at < 1.0 && gapTo(j[0], j[SNOUT]) < 0.62) once(34, j[SNOUT]); }
+  if (act === 'tail') { if (past(0.72)) sound('gust', f.pos); if (at > 0.7 && at < 1.45 && (gapTo(j[TAIL0], j[TAIL1]) < 0.5 || gapTo(j[TAIL1], j[TAIL2]) < 0.45)) once(26, j[TAIL1]); }
+  if (f.boss === 'dragon' && f.up > 1 && Math.sin(f.time * 7.5) > 0 !== f.beat) { f.beat = !f.beat; if (f.beat) sound('gust', f.neck); }
+  if (act === 'fly' && past(9.6)) shockWave(f.pos, 6, 20);
+  if (act === 'breath' && at > 1.1 && at < 3.25) {
+    // A long cone of fire from the mouth
+    const mouth = j[SNOUT], way = V().subVectors(f.aim || chest, mouth).normalize(), nose = V().subVectors(mouth, j[0]).normalize(); way.lerp(nose, 0.45).normalize();
+    f.puff = (f.puff || 0) + dt;
+    while (f.puff > 0.045) { f.puff -= 0.045; const p = flames[nextFlame++ % flames.length]; p.life = 0.8; p.m.position.copy(mouth); p.vel.copy(way).multiplyScalar(10).add(V((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 2.2)); }
+    if (Math.random() < dt * 50) addSpark(V().copy(mouth), V().copy(way).multiplyScalar(9).add(V((Math.random() - 0.5) * 4, (Math.random() - 0.3) * 3, (Math.random() - 0.5) * 4)), new THREE.Color(0xffd23a), 0.7, 3);
+    f.hum = (f.hum || 0) - dt; if (f.hum <= 0) { f.hum = 0.3; sound('breath', mouth); }
+    f.burn = (f.burn || 0) - dt;
+    const to = V().subVectors(chest, mouth), d = to.length();
+    if (f.burn <= 0 && d < 8.6 && to.divideScalar(d || 1).dot(way) > 0.945 && !covered(mouth.x, mouth.z, chest.x, chest.z)) { f.burn = 0.3; bossHurtsMe(9, mouth); }
+  }
+}
+// The golem breaks into pieces when it is beaten
+function fallApart(f) {
+  f.rubble = f.body.parts.map((p, i) => ({ p, vel: V((Math.random() - 0.5) * 3, 1 + Math.random() * 2.5, (Math.random() - 0.5) * 3), axis: V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(), spin: 2 + Math.random() * 4, r: 0.32 }));
+  sound('crack', f.neck); sound('boom', f.neck); burst(f.neck, 0xffc85a, 50, 6); burst(f.neck, 0xb0a894, 40, 5);
+}
+function updateRubble(f, dt) {
+  const gone = smooth(8, 9.8, f.at);
+  for (const r of f.rubble) {
+    const at = r.p.mesh.position;
+    r.vel.y -= GRAVITY * dt; at.addScaledVector(r.vel, dt);
+    r.p.mesh.quaternion.premultiply(Q().setFromAxisAngle(r.axis, r.spin * dt)).normalize();
+    if (at.y < r.r) { if (r.vel.y < -2) { sound('thud', at); burst(at, 0xb0a894, 5, 1.6); } at.y = r.r; r.vel.y = Math.abs(r.vel.y) > 1.2 ? -r.vel.y * 0.25 : 0; const s = Math.exp(-5 * dt); r.vel.x *= s; r.vel.z *= s; r.spin *= Math.exp(-6 * dt); }
+    r.p.mesh.scale.setScalar(Math.max(0.01, 1 - gone));
+    if (r.p.glow) { r.p.glow.position.copy(at); r.p.glow.quaternion.copy(r.p.mesh.quaternion); r.p.glow.scale.setScalar(Math.max(0.01, 1 - gone)); }
+  }
+}
+// Its name and health float above it
+const bossSign = makeSign(768, 150), bossBar = new THREE.Sprite(new THREE.SpriteMaterial({ map: bossSign.texture, transparent: true, depthWrite: false, depthTest: false, fog: false }));
+bossBar.scale.set(2.9, 0.566, 1); bossBar.visible = false; bossBar.renderOrder = 800; scene.add(bossBar);
+let barDrawn = '';
+function showBossBar(f) {
+  f.bar = bossBar;
+  bossBar.visible = f.act !== 'die' && f.act !== 'rise';
+  if (!bossBar.visible) return;
+  bossBar.position.set(f.pos.x, Math.min(f.up + f.info.tall + 0.45, eyePos.y + 1.05 * Math.hypot(f.pos.x - eyePos.x, f.pos.z - eyePos.z) + 0.3), f.pos.z);
+  const k = clamp(f.health / f.maxHealth, 0, 1), key = f.boss + Math.ceil(k * 200) + f.angry + (f.act === 'stun');
+  if (key === barDrawn) return;
+  barDrawn = key;
+  const { g, texture } = bossSign;
+  g.clearRect(0, 0, 768, 150); g.fillStyle = 'rgba(29,23,20,0.82)'; g.fillRect(0, 0, 768, 150);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 58px system-ui, sans-serif'; g.fillStyle = f.act === 'stun' ? '#ffd25a' : '#fff'; g.fillText(f.act === 'stun' ? 'Stunned! Attack now' : f.info.name, 384, 48, 720);
+  g.fillStyle = '#4a2a22'; g.fillRect(28, 92, 712, 36); g.fillStyle = f.angry ? '#ff5a2a' : '#c8501f'; g.fillRect(28, 92, 712 * k, 36);
+  texture.needsUpdate = true;
+}
+
+// ----- Sharing them with friends -----
+const packBoss = (f) => [STATES.indexOf(f.state), f.serial, ACTS.indexOf(f.act), r3(f.at), r3(f.pos.x), r3(f.pos.z), r3(f.yaw % (Math.PI * 2)), r3(f.health / f.maxHealth), f.angry ? 1 : 0, r3(f.up), r3(f.aim?.x ?? 0), r3(f.aim?.z ?? 0), r3(f.aim?.y ?? 1.5)];
+function hearBoss(f, x) {
+  if (!numbers(x, 13) || !ACTS[x[2]] || !STATES[x[0]]) return;
+  readyBoss(f.boss);
+  const aim = V(x[10], x[12], x[11]);
+  if (f.state === 'off') { f.pos.set(x[4], 0, x[5]); f.yaw = x[6]; f.up = x[9]; f.aim = V().copy(aim); f.rubble = null; f.walked = f.going = f.crack = f.slow = 0; }
+  if (x[1] !== f.serial) { f.act = ACTS[x[2]]; f.at = x[3]; f.was = Math.min(f.at, 0) - 0.001; f.serial = x[1]; f.hurtDone = -1; }
+  else if (Math.abs(f.at - x[3]) > 0.35) f.at = x[3];
+  if (x[7] < f.health / f.maxHealth - 0.002 && f.state !== 'off') f.body.blink = 0.14;
+  f.state = STATES[x[0]]; f.maxHealth = 1; f.health = x[7]; f.angry = !!x[8];
+  f.goal = { x: clamp(x[4], -ARENA, ARENA), z: clamp(x[5], -ARENA, ARENA), yaw: x[6], up: clamp(x[9], 0, 15), aim };
 }
 
 // ===== MOVEMENT =====
@@ -5109,7 +5857,7 @@ function sendUpdate() {
     tellAll({
       t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
-      e: fighters.map((f) => f.state === 'off' ? [0] : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
+      e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
   }
 }
@@ -5140,14 +5888,14 @@ function hostHears(id, m) {
       if (v.length() > 14) o.vel.multiplyScalar(14 / v.length());
       o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
       const s = numbers(m.s, 10), into = s && fighters[s[0]], off = s && vec(s.slice(3, 6)), turn = s && quatOf(s.slice(6, 10));
-      if (into?.id && into.state !== 'off' && into.body.j[s[1]] && off && turn && off.length() < 2) { o.stuck = { f: into, part: s[1], depth: clamp(s[2], 0, 0.7), off, turn }; o.vel.set(0, 0, 0); }
+      if (into?.id && !into.boss && into.state !== 'off' && into.body.j[s[1]] && off && turn && off.length() < 2) { o.stuck = { f: into, part: s[1], depth: clamp(s[2], 0, 0.7), off, turn }; o.vel.set(0, 0, 0); }
       o.boost = Number.isFinite(m.b) ? clamp(m.b, 0.5, 2.5) : 1;
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
     if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127 }); if (!(m.f & PIERCE)) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
-  else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && e.body.j[m.part]) {
+  else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && !e.boss && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
     if (blade ? blade.weapon?.point && blade.holder === id : m.item === undefined) addHold(e, { who: id, side: m.side, part: m.part, item: blade ? m.item : null, pull: V() });
   } else if (m.t === 'free' && e && SIDES.includes(m.side)) { if (!Number.isInteger(m.item)) dropCarried(id, m.side, vec(m.v)); dropHold(e, id, m.side, Number.isInteger(m.item) ? m.item : null, vec(m.v) && vec(m.v).length() < 12 ? vec(m.v) : null); }
@@ -5166,7 +5914,7 @@ function hostHears(id, m) {
 }
 function hearMark(m) {
   const f = fighters[m.e], p = vec(m.p), v = vec(m.v);
-  if (!f?.id || !p || !v || v.length() < 0.1 || p.length() > 1.5 || !(m.l > 0 && m.l < 0.5) || !Number.isInteger(m.n) || m.n < 0 || m.n >= WOUNDS || !f.body.j[m.j]) return false;
+  if (!f?.id || f.boss || !p || !v || v.length() < 0.1 || p.length() > 1.5 || !(m.l > 0 && m.l < 0.5) || !Number.isInteger(m.n) || m.n < 0 || m.n >= WOUNDS || !f.body.j[m.j]) return false;
   setWound(f, m.n, m.j, p, v.normalize(), m.l);
   return true;
 }
@@ -5196,6 +5944,7 @@ function clientHears(m) {
   } else if (m.t === 'cast') { if (m.by !== net.id) hearCast(m); }
   else if (m.t === 'mark') hearMark(m);
   else if (m.t === 'hole') hearHole(m);
+  else if (m.t === 'lob') { const p = vec(m.p), to = vec(m.to); if (p && to && m.d > 0.2 && m.d < 4) lob([0, 1, 2].includes(m.k) ? m.k : 0, p, to, m.d, false); }
   else if (m.t === 'fx') { const p = vec(m.p); if (p) effect(m.k, p); }
   else if (m.t === 'shot') { const p = vec(m.p), v = vec(m.v); if (p && v && v.length() > 0.1 && Number.isFinite(m.h)) shoot(m.k ? 1 : 0, p, v.normalize(), clamp(m.h, 0, 2)); }
   else if (m.t === 's') {
@@ -5230,6 +5979,7 @@ function clientHears(m) {
       const f = fighters[i];
       if (!f || !numbers(x, 1)) return;
       const state = STATES[x[0]] || 'off';
+      if (f.boss && state !== 'off') { hearBoss(f, x); return; }
       if (state === 'off') { clearHoles(f); for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
       if (!numbers(x, 15)) return;
       if (i && x[14] !== f.typeId && kits[x[14]]) { setType(f, x[14]); f.state = 'off'; }
@@ -5668,10 +6418,12 @@ function updateText(dt) {
   boardRest -= dt;
   if (boardRest > 0) return;
   boardRest = 0.4;
+  const big = map.boss && bossOf[map.boss], fighting = big && alive(big);
   const left = fighters.filter((f) => f.id && alive(f)).length;
   const news = stopped > 0 && knockedOut <= 0 ? 'Time is stopped: ' + Math.ceil(stopped) : knockedOut > 0 ? 'Knocked out! Back in a moment…'
     : travel > 0 ? 'Leaving for ' + MAPS[rules.map].name + ' in ' + Math.ceil(travel)
     : mapNumber === 0 ? 'Use the book to choose a fight, then press Start'
+    : fighting ? big.info.name + ': ' + Math.ceil(big.health / big.maxHealth * 100) + '% health' + (big.act === 'stun' ? '. Stunned, attack now!' : '')
     : rules.sandbox ? 'Sandbox: ' + left + (left === 1 ? ' enemy' : ' enemies') + ' here'
     : waveOn ? 'Wave ' + wave + ': ' + left + (left === 1 ? ' enemy' : ' enemies') + ' left'
     : nextWave > 0 ? (wave ? 'Wave ' + wave + ' cleared! Next one in ' : 'First wave in ') + Math.ceil(nextWave) : 'Hit the gong or use the book to start';
@@ -5694,6 +6446,7 @@ function update(dt) {
     if (world > 0 && net.mode !== 'client') objectsHitFighters(world / 2);
   }
   for (const f of fighters) updateFighter(f, world);
+  updateBossDangers(world);
   if (net.mode !== 'client') updateWaves(world);
   checkEnemyBlades();
   updateShots(world);
@@ -5701,6 +6454,7 @@ function update(dt) {
   updateTables(world);
   followStuck();
   updateWounds();
+  updateBleeding(world, dt);
   updateLasers(dt);
   updateHoles(dt);
   updateBolts(world);
