@@ -63,6 +63,7 @@
   <div id="status" role="status"></div>
   <label>Game</label>
   <div class="row"><button id="book" class="main">Open the rule book</button></div>
+  <div class="row"><button id="class">Class: Adventurer</button></div>
   <div class="row"><button id="view">Change view</button><button id="reset">Reset items</button></div>
   <div class="row"><button id="mute">Sound: on</button><button id="slow">Slow motion</button></div>
   <div class="row"><button id="shorter">Height −</button><button id="taller">Height +</button></div>
@@ -92,12 +93,10 @@ const STUMBLE      = 1.0;   // 2 = stumbles twice as far
 const MAX_ENEMIES  = 8;     // most enemies at once (up to 8)
 const ENEMY_DAMAGE = 14;    // health lost per hit. You have 100
 const MAX_PLAYERS  = 4;
-const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e };
+const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
-const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x7a4322, shirt: 0xe2783c, trousers: 0x4d5b48, shoes: 0x33302e };
-const RAIDER_LOOK  = { skin: 0xd9a27c, hair: 0x4a3425, shirt: 0x7a2f2a, trousers: 0x3a3330, shoes: 0x2b2522, armour: 1 };
-const BRUTE_LOOK   = { skin: 0xb98663, hair: 0x3d4147, shirt: 0x4a4f57, trousers: 0x2c2a2b, shoes: 0x1f1c1b, armour: 2 };
-const GAME_VERSION = 4;     // everyone in a room needs the same version
+const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
+const GAME_VERSION = 6;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -276,6 +275,9 @@ const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length,
   fire: [[80], 0.3, 900, 0.45, 0.25],
   gust: [[], 0, 1600, 0.5, 0.3],
   hurt: [[150, 110], 0.25, 300, 0.2, 0.35],
+  bow: [[210, 140], 0.14, 2600, 0.08, 0.25],
+  stop: [[60, 90, 121], 1.6, 260, 0.9, 0.5],
+  start: [[440, 660, 880], 0.7, 5000, 0.25, 0.2],
   slice: [[320], 0.09, 5200, 0.13, 0.3],
   zap: [[90, 1900], 0.16, 7000, 0.22, 0.25],
   ice: [[1800, 2400, 3100], 0.3, 6000, 0.1, 0.12],
@@ -360,6 +362,9 @@ const WEAPONS = {
   dagger: { half: [0.02, 0.21, 0.05], grip: -0.13, blade: [-0.02, 0.21], damage: 17, weight: 0.2, sharp: true, point: true, curl: 0.88 },
   axe:    { half: [0.03, 0.38, 0.13], grip: -0.24, blade: [0.14, 0.36], damage: 32, weight: 1, sharp: true, curl: 0.85 },
   mace:   { half: [0.075, 0.34, 0.075], grip: -0.22, blade: [0.16, 0.34], damage: 29, weight: 1.3, curl: 0.85 },
+  greatsword: { half: [0.03, 0.64, 0.14], grip: -0.47, blade: [-0.25, 0.63], damage: 40, weight: 1.4, sharp: true, point: true, curl: 0.88 },
+  staff:  { half: [0.05, 0.8, 0.05], grip: 0, blade: [0.55, 0.78], damage: 12, weight: 0.6, curl: 0.88 },
+  bow:    { half: [0.02, 0.62, 0.12], grip: 0, blade: [-0.1, 0.1], damage: 8, weight: 0.3, curl: 0.88 },
   shield: { half: [0.3, 0.045, 0.3], grip: 0, shield: 0.33, damage: 7, weight: 0.9, curl: 0.8 },
 };
 function weaponModel(kind) {
@@ -392,6 +397,25 @@ function weaponModel(kind) {
     rod(leather, 0.02, 0.17, -0.22);
     part(new THREE.SphereGeometry(0.055, 16, 12), dark, g).position.y = 0.26;
     for (let i = 0; i < 6; i++) { const f = box(steel, 0.012, 0.12, 0.15, 0.26); f.rotation.y = i * Math.PI / 3; }
+  } else if (kind === 'greatsword') {
+    rod(leather, 0.017, 0.3, -0.45);
+    part(new THREE.SphereGeometry(0.032, 14, 10), gold, g).position.y = -0.61;
+    box(gold, 0.034, 0.034, 0.29, -0.285);
+    for (const s of [-1, 1]) part(new THREE.SphereGeometry(0.024, 12, 8), gold, g).position.set(0, -0.285, s * 0.145);
+    box(steel, 0.011, 0.84, 0.068, 0.15);
+    box(dark, 0.0135, 0.62, 0.015, 0.06);
+    point(0.048, 0.57);
+  } else if (kind === 'staff') {
+    rod(wood, 0.017, 1.4, -0.08, 0.013);
+    for (const y of [-0.12, 0.12, 0.52]) rod(gold, 0.021, 0.02, y);
+    for (let i = 0; i < 4; i++) { const claw = part(new THREE.TorusGeometry(0.062, 0.008, 6, 12, Math.PI), wood, g); claw.position.y = 0.68; claw.rotation.set(0, i * Math.PI / 4, Math.PI / 2); }
+    part(new THREE.SphereGeometry(0.042, 16, 12), paint(0xc77dff), g).position.y = 0.69;
+  } else if (kind === 'bow') {
+    for (const s of [-1, 1]) for (let i = 0; i < 7; i++) { // two curved limbs
+      const a = i / 7 * 1.15, b = box(i ? wood : leather, 0.02 - i * 0.0014, 0.096, 0.026 - i * 0.002, s * (0.045 + Math.sin(a) * 0.52), 0.15 * (1 - Math.cos(a)) * 1.6 - (i > 5 ? 0.02 : 0));
+      b.rotation.x = s * a * 0.62;
+    }
+    box(paint(0xe9e2cf), 0.003, 1.0, 0.003, 0, 0.125);
   } else {
     const face = rod(wood, 0.29, 0.025, 0); face.scale.set(1, 1, 1);
     const rim = part(new THREE.TorusGeometry(0.29, 0.016, 8, 32), dark, g);
@@ -522,90 +546,296 @@ function makeSimpleHand(side, skin, glove) {
   return hand;
 }
 
+// Makes a smooth sculpted shape. sections = [height, half width, half depth, forward offset]
+// move(p, angle) pushes each point around, and tint(p, angle) gives it a colour
+function sculpt(sections, { n = 24, rows = 0, front = 0, square = 1, move, tint, color }) {
+  let list = sections.map(([y, rx, rz = rx, cz = 0, cx = 0]) => [y, rx, rz, cz, cx]);
+  if (rows) { // fill in smooth steps between the sections
+    const from = list, last = from.length - 1;
+    list = Array.from({ length: rows }, (_, r) => {
+      const t = r / (rows - 1) * last, i = Math.min(last - 1, Math.floor(t)), k = t - i;
+      const a = from[Math.max(0, i - 1)], b = from[i], c = from[i + 1], d = from[Math.min(last, i + 2)];
+      return b.map((_, q) => { const v = 0.5 * (2 * b[q] + (c[q] - a[q]) * k + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * k * k + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * k * k * k); return q === 1 || q === 2 ? Math.max(0.0015, v) : v; });
+    });
+  }
+  const P = [], C = [], I = [], p = V(), base = new THREE.Color(color ?? 0xffffff), out = new THREE.Color();
+  list.forEach(([y, rx, rz, cz, cx], i) => {
+    for (let k = 0; k <= n; k++) {
+      const s = (k % n) / n * Math.PI * 2, t = s + front * Math.sin(s); // more points at the front, for faces
+      const bend = (v) => Math.sign(v) * Math.abs(v) ** square;
+      p.set(cx + rx * bend(Math.sin(t)), y, cz + rz * bend(Math.cos(t)));
+      move?.(p, t, i / (list.length - 1));
+      out.copy(base);
+      tint?.(p, out, t, i / (list.length - 1));
+      P.push(p.x, p.y, p.z); C.push(out.r, out.g, out.b);
+      if (i < list.length - 1 && k < n) { const v = i * (n + 1) + k, up = v + n + 1; I.push(v, v + 1, up, v + 1, up + 1, up); }
+    }
+  });
+  const N = new Float32Array(P.length), a = V(), b = V(), c = V();
+  for (let i = 0; i < I.length; i += 3) {
+    const at = (v, q) => v.set(P[q * 3], P[q * 3 + 1], P[q * 3 + 2]);
+    at(a, I[i]); at(b, I[i + 1]).sub(a); at(c, I[i + 2]).sub(a);
+    a.crossVectors(b, c);
+    for (let k = 0; k < 3; k++) { const q = I[i + k] * 3; N[q] += a.x; N[q + 1] += a.y; N[q + 2] += a.z; }
+  }
+  for (let i = 0; i < list.length; i++) { // no visible seam down the back
+    const q = i * (n + 1) * 3, w = q + n * 3;
+    for (let k = 0; k < 3; k++) N[q + k] = N[w + k] = N[q + k] + N[w + k];
+  }
+  for (let i = 0; i < N.length; i += 3) { const d = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= d; N[i + 1] /= d; N[i + 2] /= d; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.setIndex(I);
+  return g;
+}
+const bump = (x, y, cx, cy, sx, sy) => Math.exp(-(((x - cx) / sx) ** 2) - ((y - cy) / sy) ** 2);
+const ease = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+// How wide and deep a head is at each height
+const HEAD = [[-0.119, 0.01, 0.012, -0.05], [-0.113, 0.027, 0.028, -0.047], [-0.1, 0.04, 0.045, -0.038], [-0.08, 0.052, 0.064, -0.024], [-0.055, 0.0605, 0.077, -0.013], [-0.025, 0.0665, 0.086, -0.005], [0.005, 0.071, 0.0915, 0.001], [0.035, 0.0745, 0.0955, 0.004], [0.065, 0.0735, 0.0945, 0.007], [0.09, 0.063, 0.0815, 0.01], [0.108, 0.043, 0.056, 0.012], [0.119, 0.019, 0.025, 0.013], [0.1225, 0.002, 0.003, 0.013]];
+function headSize(y) {
+  let i = 0;
+  while (i < HEAD.length - 2 && HEAD[i + 1][0] < y) i++;
+  const a = HEAD[i], b = HEAD[i + 1], k = clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
+  return [1, 2, 3].map((q) => a[q] + (b[q] - a[q]) * k);
+}
+const FACE_ROWS = [-0.119, -0.113, -0.106, -0.099, -0.092, -0.085, -0.0795, -0.0755, -0.072, -0.069, -0.067, -0.065, -0.062, -0.058, -0.053, -0.048, -0.0435, -0.039, -0.034, -0.028, -0.021, -0.014, -0.008, -0.003, 0.002, 0.007, 0.012, 0.017, 0.022, 0.028, 0.036, 0.048, 0.064, 0.082, 0.098, 0.11, 0.118, 0.1225];
+
 function makeHead(look, m) {
   const skull = new THREE.Group();
   const add = (geometry, material, x = 0, y = 0, z = 0) => { const p = part(geometry, material, skull); p.position.set(x, y, z); return p; };
-  add(loft([[-0.128, 0.018, 0.02, -0.036], [-0.121, 0.036, 0.04, -0.034], [-0.1, 0.056, 0.066, -0.022], [-0.066, 0.07, 0.086, -0.008], [-0.025, 0.077, 0.096, 0], [0.02, 0.082, 0.1, 0.004], [0.06, 0.082, 0.1, 0.008], [0.095, 0.066, 0.082, 0.01], [0.117, 0.04, 0.05, 0.01], [0.126, 0.008, 0.01, 0.01]], detail ? 26 : 18), m.skin);
-  // Nose, lips, chin, cheeks and ears
-  add(loft([[-0.022, 0.004, 0.004, 0.004], [-0.017, 0.015, 0.012], [-0.004, 0.011, 0.011, 0.003], [0.02, 0.007, 0.007, 0.007], [0.034, 0.004, 0.004, 0.009]], 10), m.skin, 0, -0.012, -0.1);
-  const lip = add(capsule(0.0048, 0.024), m.lips, 0, -0.053, -0.092);
-  lip.rotation.z = Math.PI / 2;
-  const low = add(capsule(0.0055, 0.016), m.lips, 0, -0.0615, -0.0905);
-  low.rotation.z = Math.PI / 2;
+  const lady = look.female ? 1 : 0, nose = (look.nose ?? 1) * (lady ? 0.8 : 1), jaw = (look.jaw ?? 1) * (lady ? 0.3 : 1);
+  const lipColor = new THREE.Color(look.skin).lerp(new THREE.Color(lady ? 0xb02f3c : 0x9c3a36), lady ? 0.68 : 0.32), red = new THREE.Color(0xc2553f), dark = new THREE.Color(look.skin).multiplyScalar(0.5), hairColor = new THREE.Color(look.hair), paintColor = new THREE.Color(look.warpaint ?? 0);
+  const face = sculpt(FACE_ROWS.map((y) => [y, ...headSize(y)]), {
+    n: detail ? 44 : 34, front: 0.42, color: look.skin,
+    move(p) {
+      const { x, y } = p, ax = Math.abs(x);
+      if (lady) p.x *= 1 - 0.09 * ease(-0.03, -0.09, y);
+      if (y < -0.03 && y > -0.105) p.x += Math.sign(x) * 0.006 * jaw * bump(ax, y, 0.056, -0.066, 0.016, 0.024);
+      if (p.z > -0.005) { p.z += 0.004 * bump(x, y, 0, 0.02, 0.05, 0.05); return; }
+      // Nose: a bridge that gets taller towards the tip, then tucks under
+      const t = (0.018 - y) / 0.057;
+      if (t > 0 && t < 1.2) {
+        const tall = t < 0.9 ? 0.004 + 0.0205 * t ** 1.35 : Math.max(0, 0.0218 * (1 - ((t - 0.9) / 0.3) ** 1.5));
+        p.z -= tall * nose * Math.exp(-((x / (0.0065 + 0.0055 * Math.min(1, t))) ** 2));
+      }
+      let push = 0.0065 * nose * bump(ax, y, 0.0125, -0.0385, 0.0055, 0.0055); // nostrils
+      push -= 0.0115 * bump(ax, y, 0.0315, 0.0025, 0.0155, 0.0115); // eye sockets
+      push += (lady ? 0.002 : 0.0055) * bump(ax, y, 0.026, 0.0235, 0.021, 0.0075); // brow
+      push += 0.0045 * bump(ax, y, 0.044, -0.021, 0.017, 0.013); // cheekbones
+      push -= (lady ? 0.001 : 0.0035) * bump(ax, y, 0.043, -0.054, 0.013, 0.015);
+      push += (lady ? 0.0062 : 0.0045) * bump(x, y, 0, -0.0625, 0.0165, 0.0036); // lips
+      push += (lady ? 0.0072 : 0.0058) * bump(x, y, 0, -0.0722, 0.0145, 0.0042);
+      push -= 0.0035 * bump(x, y, 0, -0.067, 0.021, 0.0017);
+      push -= 0.003 * bump(x, y, 0, -0.082, 0.016, 0.005);
+      push += 0.0065 * (0.6 + jaw * 0.4) * bump(x, y, 0, -0.1, 0.0155, 0.011); // chin
+      push -= 0.0016 * bump(x, y, 0, -0.053, 0.0035, 0.005);
+      p.z -= push;
+    },
+    tint(p, c) {
+      const { x, y } = p, ax = Math.abs(x);
+      if (p.z > -0.01) return;
+      c.lerp(red, 0.16 * bump(ax, y, 0.043, -0.03, 0.017, 0.015) + 0.14 * bump(x, y, 0, -0.037, 0.013, 0.009));
+      c.lerp(dark, 0.32 * bump(ax, y, 0.0315, 0.002, 0.018, 0.0105) + 0.5 * bump(ax, y, 0.008, -0.0455, 0.004, 0.0028));
+      c.lerp(lipColor, clamp(1.25 * bump(x, y, 0, -0.0675, 0.0185, 0.0078), 0, 1));
+      c.lerp(dark, 0.6 * bump(x, y, 0, -0.067, 0.019, 0.0015));
+      if (look.stubble) c.lerp(hairColor, 0.3 * ease(-0.045, -0.07, y) * (1 - bump(x, y, 0, -0.067, 0.018, 0.008)));
+      if (look.warpaint && bump(ax, y, 0.032, 0.002, 0.026, 0.0085) > 0.35) c.lerp(paintColor, 0.85);
+    },
+  });
+  add(face, m.skin);
+  // Ears
   for (const s of [-1, 1]) {
-    const cheek = add(ball(0.022), m.skin, s * 0.042, -0.022, -0.066);
-    cheek.scale.set(1.25, 0.9, 0.62);
-    const ear = add(ball(0.021), m.skin, s * 0.082, -0.004, 0.012);
-    ear.scale.set(0.42, 1.25, 0.8);
-    const socket = add(ball(0.0215), m.shade, s * 0.034, 0.018, -0.076);
-    socket.scale.set(1.1, 0.72, 0.8);
-    const brow = add(capsule(0.0042, 0.024), m.hair, s * 0.036, 0.041, -0.093);
-    brow.rotation.z = Math.PI / 2 - s * 0.14;
-  }
-  if (!look.armour) {
-    const cap = add(new THREE.SphereGeometry(0.108, 26, 14, 0, Math.PI * 2, 0, Math.PI * 0.53), m.hair, 0, 0.026, 0.012);
-    cap.scale.set(0.88, 1.02, 1.03);
-    cap.rotation.x = 0.44;
-    const back = add(ball(0.08), m.hair, 0, -0.012, 0.045);
-    back.scale.set(1.02, 1.05, 0.85);
-    for (let i = -3; i <= 3; i++) {
-      const lock = add(capsule(0.0125, 0.03), m.hair, i * 0.02, 0.083 - Math.abs(i) * 0.004, -0.078 + Math.abs(i) * 0.006);
-      lock.rotation.x = 1.0; lock.rotation.z = 0.45 - i * 0.12;
-    }
-    for (const s of [-1, 1]) { const side = add(capsule(0.012, 0.035), m.hair, s * 0.08, 0.02, -0.02); side.scale.x = 0.6; }
-  } else {
-    // Helmet: a dome, a rim, cheek plates and a nose guard
-    add(loft([[0.032, 0.097, 0.117, 0.006], [0.07, 0.095, 0.114, 0.007], [0.105, 0.078, 0.094, 0.009], [0.13, 0.047, 0.058, 0.01], [0.146, 0.012, 0.014, 0.01], [0.16, 0.002, 0.002, 0.01]], 20), m.steel);
-    add(loft([[0.026, 0.099, 0.119, 0.006], [0.03, 0.104, 0.124, 0.006], [0.044, 0.104, 0.124, 0.006], [0.048, 0.097, 0.117, 0.006]], 20), m.dark);
-    add(new THREE.BoxGeometry(0.016, 0.075, 0.012), m.dark, 0, 0.006, -0.121);
-    for (const s of [-1, 1]) {
-      const plate = add(new THREE.BoxGeometry(0.009, 0.1, 0.07), m.steel, s * 0.088, -0.022, -0.012);
-      plate.rotation.y = s * 0.12;
-    }
-    const neckGuard = add(loft([[-0.075, 0.088, 0.05, 0.075], [-0.02, 0.09, 0.05, 0.062], [0.035, 0.09, 0.05, 0.055]], 14), m.steel);
-    neckGuard.position.z = 0.004;
-    if (look.armour === 2) for (const s of [-1, 1]) {
-      const horn = add(loft([[0, 0.02], [0.03, 0.018], [0.07, 0.011], [0.115, 0.002]], 10), m.bone, s * 0.094, 0.07, 0.0);
-      horn.rotation.z = -s * 0.95;
-    } else {
-      const crest = add(new THREE.BoxGeometry(0.012, 0.035, 0.15), m.shirt, 0, 0.15, 0.015);
-      crest.rotation.x = 0.1;
+    const ear = add(sculpt([[-0.029, 0.003, 0.004, -0.006], [-0.023, 0.0055, 0.008, -0.004], [-0.008, 0.006, 0.0125, 0], [0.01, 0.0065, 0.017, 0.003], [0.022, 0.006, 0.0145, 0.004], [0.03, 0.003, 0.006, 0.004]], { n: 14, color: look.skin, tint: (p, c) => c.lerp(dark, 0.55 * bump(p.z, p.y, 0.001, 0.004, 0.007, 0.012)) }), m.skin, s * 0.0725, -0.012, 0.008);
+    ear.rotation.y = s * 0.35; ear.rotation.z = -s * 0.12;
+    // Eyebrows, thicker towards the nose
+    if (!look.mask || true) for (let i = 0; i < 4; i++) {
+      const hair = add(capsule(0.0021 - i * 0.0003, 0.0085), m.hair, s * (0.0165 + i * 0.0078), 0.0205 + [0, 0.0028, 0.0038, 0.0014][i] - (lady ? 0 : 0.001), -0.0985 + [0, 0.0015, 0.005, 0.0115][i] + (lady ? 0.003 : 0));
+      hair.rotation.z = Math.PI / 2 + s * [0.3, 0.16, -0.12, -0.42][i]; hair.rotation.y = -s * [0.05, 0.2, 0.42, 0.62][i];
+      hair.scale.x = lady ? 0.8 : 1.35;
     }
   }
+  // Hair follows the shape of the head, starting at the hairline
+  const shell = (bottom, top, thick, n, rows, wave) => {
+    const g = sculpt(Array.from({ length: rows }, (_, i) => [i / (rows - 1), 1, 1]), { n, color: look.hair,
+      move(p, t, v) {
+        const back = (1 + Math.cos(t)) / 2, y = bottom(back, t) + (top - bottom(back, t)) * v, [rx, rz, cz] = headSize(Math.max(y, -0.112));
+        const edge = Math.min(1, v * 5), fat = thick(back, v, t) * edge * (1 + wave * Math.sin(t * 17 + v * 7) * 0.5 + wave * Math.sin(t * 29 - v * 11) * 0.35) + 0.0005;
+        p.set((rx + fat) * Math.sin(t), y + fat * v * 0.8, cz + (rz + fat) * Math.cos(t));
+      },
+      tint: (p, c, t, v) => c.multiplyScalar(0.8 + 0.28 * (0.5 + 0.5 * Math.sin(t * 17 + v * 7)) + v * 0.1),
+    });
+    return add(g, m.hair);
+  };
+  const line = (back) => 0.068 - 0.075 * ease(0.2, 0.42, back) + 0.03 * ease(0.42, 0.5, back) - 0.085 * ease(0.52, 0.8, back);
+  const n = detail ? 46 : 30;
+  if (look.hood) { /* the hair is under the hood */ }
+  else if (look.style === 'long') shell((b) => line(b) - 0.1 * ease(0.33, 0.5, b), 0.122, (b, v) => 0.012 + 0.014 * b, n, 14, 0.34);
+  else if (look.style === 'bun') { shell(line, 0.122, () => 0.006, n, 12, 0.3); add(ball(0.03), m.hair, 0, 0.075, 0.098).scale.set(1, 0.9, 0.85); add(new THREE.TorusGeometry(0.019, 0.005, 6, 14), m.trim, 0, 0.068, 0.082).rotation.x = 0.5; }
+  else if (look.style !== 'bald' && !look.helm) shell(line, 0.122, (b, v) => 0.0085 + 0.006 * v * (1 - b), n, 12, 0.42);
+  if (look.style === 'mohawk') for (let i = 0; i < 9; i++) { const a = -0.95 + i * 0.3, spike = add(loft([[0, 0.009, 0.016], [0.03, 0.007, 0.013], [0.058, 0.001, 0.003]], 8), m.hair, 0, 0.02 + Math.cos(a) * 0.1, 0.008 + Math.sin(a) * 0.1); spike.rotation.x = a; }
+  if (look.beard) {
+    // Beard: under the lip and up the jaw to the ears
+    const long = look.beard, g = sculpt(Array.from({ length: 12 }, (_, i) => [i / 11, 1, 1]), { n: n, front: 0.3, color: look.hair,
+      move(p, t, v) {
+        const turn = Math.abs(Math.atan2(Math.sin(t), -Math.cos(t))), top = turn < 0.32 ? -0.083 : -0.083 + 0.075 * ease(0.32, 1.3, turn), y = -0.121 + (top + 0.121) * v;
+        const [rx, rz, cz] = headSize(Math.max(y, -0.113)), gone = ease(1.75, 1.45, turn), fat = (0.009 * Math.min(1, (1 - v) * 4 + 0.12) * (1 + 0.35 * Math.sin(t * 23 + v * 9)) + 0.0065 * bump(turn, y, 0, -0.1, 0.5, 0.02)) * gone - 0.006 * (1 - gone);
+        p.set((rx + fat) * Math.sin(t), y - (1 - v) * (1 - v) * long * 0.05 * ease(1.2, 0.2, turn), cz + (rz + fat) * Math.cos(t) - (1 - v) * long * 0.006 * ease(1, 0.2, turn));
+      },
+      tint: (p, c, t, v) => c.multiplyScalar(0.78 + 0.32 * (0.5 + 0.5 * Math.sin(t * 23 + v * 9))),
+    });
+    add(g, m.hair);
+    for (const s of [-1, 1]) { const tash = add(capsule(0.0042, 0.018), m.hair, s * 0.0115, -0.0572, -0.0985); tash.rotation.z = Math.PI / 2 - s * 0.32; tash.rotation.y = -s * 0.3; }
+  }
+  if (look.helm) {
+    // Steel helmet with a rim, cheek plates and a nose guard
+    add(loft([[0.026, 0.0835, 0.108, 0.005], [0.06, 0.084, 0.107, 0.007], [0.092, 0.072, 0.092, 0.01], [0.115, 0.049, 0.063, 0.012], [0.132, 0.018, 0.023, 0.012], [0.146, 0.003, 0.003, 0.012]], 26), m.steel);
+    add(loft([[0.021, 0.083, 0.107, 0.005], [0.024, 0.0895, 0.114, 0.005], [0.037, 0.0895, 0.114, 0.005], [0.041, 0.083, 0.107, 0.005]], 26), m.dark);
+    const guard = add(new THREE.BoxGeometry(0.011, 0.052, 0.006), m.dark, 0, 0.003, -0.1235); guard.rotation.x = 0.16;
+    const ridge = add(new THREE.TorusGeometry(0.103, 0.005, 6, 24, Math.PI), m.dark, 0, 0.026, 0.008); ridge.rotation.y = Math.PI / 2; ridge.scale.y = 1.0;
+    for (const s of [-1, 1]) { const plate = add(loft([[-0.058, 0.002, 0.012, -0.018], [-0.045, 0.003, 0.02, -0.014], [0, 0.0035, 0.03, -0.004], [0.028, 0.003, 0.034, 0]], 10), m.steel, s * 0.0775, -0.002, -0.01); plate.rotation.y = s * 0.16; plate.rotation.z = s * 0.1; }
+    const nape = add(sculpt([[-0.075, 0.07, 0.04, 0.062], [-0.03, 0.074, 0.04, 0.054], [0.03, 0.078, 0.045, 0.05]], { n: 18, color: look.steel ?? 0x9aa3ac, move: (p) => { if (p.z < 0.045) p.z = 0.045; } }), m.steel); nape.position.z = 0.002;
+    if (look.helm === 'horns') for (const s of [-1, 1]) {
+      // One curved horn: out to the side, then up
+      const horn = add(sculpt([[0, 0.021], [0.05, 0.018], [0.11, 0.011], [0.165, 0.001]], { n: 12, rows: 12, color: 0xe6dcc4, move: (p) => { const a = p.y * 8.5, x = p.x; p.set(Math.sin(a) / 8.5 + Math.cos(a + Math.PI / 2) * x, (1 - Math.cos(a)) / 8.5 + Math.sin(a + Math.PI / 2) * x, p.z); }, tint: (p, col, t, v) => col.multiplyScalar(v < 0.12 ? 0.35 : 1 - v * 0.45) }), m.bone, s * 0.074, 0.05, 0.004);
+      if (s < 0) horn.rotation.y = Math.PI;
+    }
+    if (look.helm === 'crest') for (let i = 0; i < 10; i++) { const a = -0.9 + i * 0.26, f = add(loft([[0, 0.006, 0.02], [0.03, 0.009, 0.02], [0.05, 0.004, 0.012], [0.056, 0.001, 0.003]], 8), m.shirt, 0, 0.028 + Math.cos(a) * 0.108, 0.01 + Math.sin(a) * 0.112); f.rotation.x = a; }
+    if (look.helm === 'crown') for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, f = add(loft([[0, 0.011, 0.004], [0.02, 0.009, 0.004], [0.04, 0.001, 0.001]], 8), m.gold, Math.sin(a) * 0.088, 0.036, 0.005 + Math.cos(a) * 0.112); f.rotation.y = a; }
+  }
+  if (look.hood) {
+    const cloth = new THREE.Color(look.hood);
+    add(sculpt(Array.from({ length: 15 }, (_, i) => [i / 14, 1, 1]), { n: detail ? 40 : 28, color: look.hood,
+      move(p, t, v) {
+        const forward = (1 - Math.cos(t)) / 2, open = ease(0.8, 0.9, forward), bottom = -0.16 + open * 0.232, y = bottom + (0.14 - bottom) * v, [rx, rz, cz] = headSize(clamp(y, -0.06, 0.119));
+        const loose = 0.024 + 0.03 * ease(-0.02, -0.15, y) + 0.0015 * Math.sin(t * 9 + v * 8), peak = 0.034 * ease(0.5, 0.85, forward);
+        p.set((rx + loose) * Math.sin(t) * (v > 0.96 ? 0.35 : 1), y + (v > 0.9 ? 0.004 : 0), cz + (rz + loose + peak) * Math.cos(t) * (v > 0.96 ? 0.35 : 1) + 0.006);
+      },
+      tint: (p, c, t, v) => c.copy(cloth).multiplyScalar(0.82 + 0.25 * v + 0.08 * Math.sin(t * 9 + v * 8)) }), m.shirt);
+  }
+  if (look.mask) add(sculpt([[-0.122, 0.018, 0.02, -0.048], [-0.112, 0.034, 0.036, -0.045], [-0.08, 0.057, 0.071, -0.024], [-0.05, 0.066, 0.086, -0.013], [-0.032, 0.07, 0.093, -0.008], [-0.024, 0.0695, 0.09, -0.006]], { n: 30, rows: 12, front: 0.35, color: look.mask, move: (p, t) => { if (p.z < 0) p.z -= 0.019 * bump(p.x, p.y, 0, -0.034, 0.014, 0.02) + 0.01 * bump(p.x, p.y, 0, -0.1, 0.022, 0.016) + 0.005 * bump(p.x, p.y, 0, -0.068, 0.022, 0.014) + 0.0015 * Math.sin(p.y * 260 + p.x * 40); }, tint: (p, c) => c.multiplyScalar(0.92 + 0.1 * Math.sin(p.y * 260 + p.x * 40)) }), m.shirt);
   return skull;
 }
+// Eyes with coloured irises, and eyelids that really close
+function makeEyes(look, m, head) {
+  const eyes = [], iris = new THREE.Color(look.eyes ?? 0x5b7a52), white = new THREE.Color(0xe9e4dc), black = new THREE.Color(0x0e0b0a), lidColor = new THREE.Color(look.skin).multiplyScalar(0.9), R = 0.0125;
+  const rings = [0, 0.13, 0.22, 0.25, 0.4, 0.5, 0.54, 0.9, 1.5, 2.2, 3.05];
+  for (const s of [-1, 1]) {
+    const g = new THREE.Group(), eye = new THREE.Group();
+    const globe = part(sculpt(rings.map((a) => [-Math.cos(a) * R, Math.max(0.0002, Math.sin(a) * R)]), { n: 18, tint: (p, c, t, v) => { const i = Math.round(v * (rings.length - 1)); c.copy(i < 3 ? black : i < 6 ? iris : white); if (i === 5) c.multiplyScalar(0.55); if (i === 4) c.multiplyScalar(1.15); } }), m.skin, g);
+    globe.rotation.x = Math.PI / 2; // front of the eye points forwards
+    const shine = part(new THREE.SphereGeometry(0.0013, 8, 6), paint(0xffffff), g); shine.position.set(0.0028, 0.0035, -R + 0.0004);
+    const lower = part(sculpt([0, 0.5, 0.9, 1.12, 1.17].map((a) => [Math.cos(a) * R * 1.07, Math.max(0.0002, Math.sin(a) * R * 1.07)]).reverse(), { n: 18, tint: (p, c) => c.copy(lidColor) }), m.skin, g);
+    lower.rotation.x = Math.PI + 0.12;
+    const ball = bake(g);
+    ball.position.set(s * 0.0315, 0.0025, -0.0655);
+    head.add(ball);
+    const lid = new THREE.Mesh(sculpt([0, 0.5, 0.95, 1.28, 1.36].map((a) => [Math.cos(a) * R * 1.1, Math.max(0.0002, Math.sin(a) * R * 1.1)]).reverse(), { n: 18, tint: (p, c, t, v) => { c.copy(lidColor); if (v < 0.2) c.multiplyScalar(look.female ? 0.22 : 0.4); } }), m.skin);
+    lid.position.copy(ball.position);
+    head.add(lid);
+    eye.lid = lid;
+    eyes.push(eye);
+  }
+  return eyes;
+}
+function blinkEyes(c, closed) { for (const e of c.eyes) e.lid.rotation.x = closed ? -0.82 : 0.08; }
 
-function makeTorso(look, m) {
-  // Starts at the hips and goes up to the neck
-  const g = new THREE.Group();
-  const big = look.armour === 2 ? 1.14 : 1;
-  const w = (rows) => rows.map(([y, x, z, o]) => [y, x * big, z * big, o]);
-  part(loft(w([[-0.115, 0.05, 0.05], [-0.085, 0.12, 0.09], [-0.03, 0.155, 0.112], [0.03, 0.15, 0.11], [0.06, 0.13, 0.1]])), m.trousers, g);
-  part(loft(w([[0.015, 0.15, 0.108], [0.09, 0.143, 0.101], [0.16, 0.139, 0.098], [0.24, 0.155, 0.108, -0.004], [0.32, 0.176, 0.12, -0.007], [0.39, 0.182, 0.116, -0.003], [0.44, 0.163, 0.1, 0.002], [0.475, 0.115, 0.082, 0.004], [0.5, 0.074, 0.066, 0.004], [0.512, 0.055, 0.052, 0.004]])), m.shirt, g);
-  // Tunic skirt, belt and buckle
-  part(loft(w([[-0.165, 0.19, 0.152], [-0.16, 0.193, 0.155], [-0.08, 0.178, 0.137], [0.01, 0.158, 0.116], [0.07, 0.149, 0.108]])), m.shirt, g);
-  part(loft(w([[0.04, 0.15, 0.108], [0.045, 0.161, 0.12], [0.088, 0.157, 0.116], [0.093, 0.146, 0.104]])), m.leather, g);
-  part(new THREE.BoxGeometry(0.05, 0.05, 0.014), m.gold, g).position.set(0, 0.066, -0.118 * big);
-  part(new THREE.BoxGeometry(0.026, 0.026, 0.018), m.leather, g).position.set(0, 0.066, -0.119 * big);
-  const pouch = part(ball(0.036), m.leather, g);
-  pouch.scale.set(0.9, 1, 0.6); pouch.position.set(0.115 * big, 0.02, -0.095 * big);
-  // Collar
-  part(loft([[0.478, 0.1, 0.082, 0.004], [0.5, 0.083, 0.074, 0.004], [0.516, 0.066, 0.063, 0.004], [0.512, 0.056, 0.053, 0.004]]), m.trim, g);
-  if (look.armour) {
-    part(loft(w([[0.13, 0.142, 0.101], [0.135, 0.155, 0.114, -0.002], [0.24, 0.17, 0.122, -0.006], [0.33, 0.19, 0.136, -0.01], [0.4, 0.193, 0.13, -0.006], [0.45, 0.168, 0.11], [0.475, 0.118, 0.088, 0.004]])), m.steel, g);
-    part(loft(w([[0.126, 0.15, 0.108], [0.13, 0.162, 0.12], [0.15, 0.163, 0.121], [0.154, 0.15, 0.108]])), m.dark, g);
-    const ridge = part(new THREE.BoxGeometry(0.012, 0.25, 0.014), m.dark, g);
-    ridge.position.set(0, 0.29, -0.142 * big); ridge.rotation.x = 0.07;
-    for (const s of [-1, 1]) for (const y of [0.2, 0.36]) part(ball(0.009), m.gold, g).position.set(s * 0.1 * big, y, -0.118 * big);
-  } else {
-    // Front panel and a strap across the chest
-    const panel = part(loft(w([[0.09, 0.05, 0.02, -0.092], [0.16, 0.05, 0.02, -0.09], [0.25, 0.055, 0.02, -0.103], [0.33, 0.06, 0.02, -0.117], [0.4, 0.056, 0.02, -0.11], [0.45, 0.045, 0.02, -0.09]]), 12), m.trim, g);
-    panel.position.z = -0.006;
-    const strap = part(new THREE.TorusGeometry(0.178, 0.013, 6, 28), m.leather, g);
-    strap.scale.set(1.1, 1.1, 0.72); strap.rotation.x = Math.PI / 2; strap.rotation.y = 0.72; strap.position.set(0, 0.27, -0.005);
-    strap.scale.set(1.15, 0.76, 1);
+// The body, in the pose it is built in: standing with arms straight down and the hips at zero
+const FLIP = new THREE.Quaternion(0, 0, 1, 0); // limbs point down
+const buildSpot = (name, side) => ({ shoulder: [0.172, 0.44], hip: [0.085, -0.02] }[name].map((v, i) => i ? v : v * sign[side]));
+function makeTorso(look, m, c) {
+  const g = new THREE.Group(), lady = look.female, big = look.big ?? 1, cloth = look.bare ? look.skin : look.shirt;
+  const W = (y) => big * (lady ? (y < 0.03 ? 1.02 : y < 0.2 ? 0.88 : 0.87) : 1);
+  const w = (rows) => rows.map(([y, x, z, o]) => [y, x * W(y), z * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1), o]);
+  const shadeColor = new THREE.Color(cloth).multiplyScalar(0.6);
+  const TORSO = [[-0.12, 0.05, 0.05], [-0.1, 0.115, 0.09], [-0.06, 0.153, 0.113], [-0.01, 0.16, 0.118], [0.04, 0.15, 0.109], [0.1, 0.139, 0.099], [0.16, 0.139, 0.1], [0.23, 0.15, 0.109, -0.004], [0.3, 0.165, 0.118, -0.007], [0.36, 0.173, 0.115, -0.005], [0.41, 0.172, 0.102, 0.002], [0.44, 0.158, 0.088, 0.008], [0.463, 0.127, 0.076, 0.012], [0.485, 0.089, 0.066, 0.012], [0.508, 0.064, 0.058, 0.009], [0.525, 0.052, 0.052, 0.007]];
+  part(sculpt(w(TORSO), { n: detail ? 34 : 26, rows: detail ? 30 : 24, square: 0.88, color: cloth,
+    move(p, t) {
+      if (look.plate && p.y > 0.09) { p.x *= 0.92; p.z *= 0.9; }
+      const { y } = p, ax = Math.abs(p.x), chest = lady ? 0.021 : look.bare ? 0.015 : 0.01;
+      if (p.z < 0) {
+        p.z -= chest * bump(ax, y, 0.067, lady ? 0.325 : 0.352, 0.046, lady ? 0.044 : 0.04);
+        if (look.bare) { p.z += 0.006 * bump(ax, y, 0, 0.3, 0.008, 0.09) + 0.004 * bump(ax, y, 0.07, 0.3, 0.05, 0.008); for (const q of [0.24, 0.19, 0.14]) p.z -= 0.005 * bump(ax, y, 0.028, q, 0.02, 0.017); }
+      } else p.z += 0.008 * bump(ax, y, 0.075, 0.36, 0.04, 0.06) - 0.006 * bump(ax, y, 0, 0.28, 0.014, 0.16);
+      if (!look.bare) { const f = 0.0028 * Math.sin(t * 5 + y * 55) * bump(0, y, 0, 0.17, 1, 0.09); p.x += f * Math.sin(t); p.z += f * Math.cos(t); }
+    },
+    tint(p, col, t) {
+      const ax = Math.abs(p.x);
+      col.lerp(shadeColor, 0.4 * bump(ax, p.y, 0.16 * big, 0.35, 0.03, 0.07) + 0.3 * bump(0, p.y, 0, 0.115, 1, 0.03) + (look.bare ? 0.35 * bump(ax, p.y, 0.066, 0.308, 0.05, 0.007) + 0.3 * bump(ax, p.y, 0, 0.3, 0.007, 0.08) : 0.1 * (0.5 + 0.5 * Math.sin(t * 5 + p.y * 55))));
+      if (look.warpaint && look.bare && p.z < 0 && Math.abs(p.y - 0.36 + ax * 0.8) < 0.014) col.set(look.warpaint);
+    } }), m.shirt, g);
+  // Belt and buckle
+  part(loft(w([[0.032, 0.152, 0.111], [0.036, 0.162, 0.12], [0.074, 0.156, 0.115], [0.078, 0.146, 0.105]])), m.leather, g);
+  const frontZ = -0.119 * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1);
+  part(new THREE.TorusGeometry(0.018, 0.0045, 6, 16), m.gold, g).position.set(0, 0.055, frontZ - 0.002);
+  part(new THREE.BoxGeometry(0.006, 0.034, 0.006), m.gold, g).position.set(0, 0.055, frontZ - 0.002);
+  if (look.hood) part(sculpt([[0.405, 0.185, 0.118, 0.004], [0.41, 0.196, 0.128, 0.004], [0.45, 0.168, 0.12, 0.008], [0.485, 0.125, 0.105, 0.008], [0.52, 0.1, 0.098, 0.004], [0.55, 0.092, 0.092, 0]], { n: 30, rows: 12, color: look.hood, move: (p, t) => { const f = 0.004 * Math.sin(t * 7 + p.y * 40); p.x += f * Math.sin(t); p.z += f * Math.cos(t); }, tint: (p, col, t) => col.multiplyScalar(0.9 + 0.1 * Math.sin(t * 7 + p.y * 40)) }), m.shirt, g);
+  if (!look.bare && !look.plate) {
+    part(sculpt([[0.464, 0.13, 0.081, 0.012], [0.472, 0.122, 0.082, 0.012], [0.487, 0.094, 0.073, 0.012], [0.508, 0.071, 0.065, 0.009], [0.527, 0.063, 0.062, 0.007], [0.524, 0.054, 0.053, 0.007]], { n: 24, color: look.trim ?? 0xe3d3b0 }), m.trim, g);
+    // Stitches down the front, a pouch, and a leather strap
+    for (let i = 0; i < 5; i++) part(ball(0.0055), m.gold, g).position.set(0, 0.13 + i * 0.065, -[0.1, 0.106, 0.122, 0.13, 0.112][i] * (lady ? 0.97 : 1) - (big - 1) * 0.1);
+  }
+  const pouch = part(ball(0.033), m.leather, g); pouch.scale.set(0.95, 1, 0.6); pouch.position.set(0.12 * big, 0.018, -0.09 * big);
+  if (look.plate) {
+    // Shaped breastplate with a ridge, edges and rivets
+    const steel = look.steel ?? 0x9aa3ac, edge = new THREE.Color(steel).multiplyScalar(0.55);
+    part(sculpt(w([[0.085, 0.142, 0.102], [0.09, 0.151, 0.111], [0.16, 0.152, 0.112], [0.23, 0.163, 0.122, -0.005], [0.3, 0.178, 0.133, -0.009], [0.36, 0.185, 0.13, -0.007], [0.41, 0.178, 0.113], [0.445, 0.153, 0.094, 0.006], [0.468, 0.112, 0.08, 0.009], [0.472, 0.1, 0.073, 0.009]]), { n: detail ? 34 : 26, rows: 20, square: 0.88, color: steel,
+      move: (p) => { if (p.z < 0) p.z -= 0.012 * Math.exp(-((p.x / 0.025) ** 2)) * bump(0, p.y, 0, 0.27, 1, 0.13) + 0.006 * bump(Math.abs(p.x), p.y, 0.07, 0.35, 0.045, 0.045); },
+      tint: (p, col, t, v) => { if (v < 0.09 || v > 0.93) col.copy(edge); else col.multiplyScalar(0.92 + 0.14 * bump(p.x, p.y, 0, 0.3, 0.05, 0.1)); } }), m.steel, g);
+    for (let i = 0; i < 3; i++) part(loft(w([[-0.02 + i * 0.033, 0.163 - i * 0.004, 0.121 - i * 0.004], [-0.017 + i * 0.033, 0.172 - i * 0.005, 0.13 - i * 0.005], [0.014 + i * 0.033, 0.166 - i * 0.005, 0.124 - i * 0.005], [0.017 + i * 0.033, 0.155 - i * 0.004, 0.113 - i * 0.004]])), i % 2 ? m.dark : m.steel, g);
+    for (const s of [-1, 1]) for (const y of [0.14, 0.41]) part(ball(0.0075), m.gold, g).position.set(s * 0.1 * big, y, -0.098 * big);
+    part(loft(w([[0.446, 0.15, 0.099, 0.008], [0.47, 0.121, 0.092, 0.01], [0.495, 0.089, 0.077, 0.01], [0.528, 0.07, 0.067, 0.008], [0.532, 0.067, 0.064, 0.008], [0.526, 0.055, 0.054, 0.007]])), m.dark, g);
+  }
+  if (look.quiver) {
+    const q = part(loft([[-0.2, 0.03], [-0.19, 0.038], [0.16, 0.047], [0.17, 0.051], [0.19, 0.051], [0.185, 0.04]], 16), m.leather, g); q.position.set(0.045, 0.31, 0.15); q.rotation.z = -0.42;
+    for (let i = 0; i < 6; i++) { const a = part(new THREE.CylinderGeometry(0.003, 0.003, 0.16, 6), m.bone, g), f = part(new THREE.BoxGeometry(0.018, 0.045, 0.003), i % 2 ? m.trim : m.shirt, g), x = (i % 3 - 1) * 0.02, z = 0.15 + (i > 2 ? 0.014 : -0.012); a.position.set(0.125 + x, 0.5, z); f.position.set(0.158 + x, 0.565, z); a.rotation.z = f.rotation.z = -0.42; }
   }
   return bake(g);
+}
+
+// Cloth and skin that bends: arms, legs, skirts and capes
+function softParts(look, c) {
+  const list = [], big = look.big ?? 1, lady = look.female, limb = (lady ? 0.88 : 1) * (0.55 + big * 0.45);
+  const n = detail ? 20 : 14, skin = new THREE.Color(look.skin), shirt = new THREE.Color(look.shirt), trim = new THREE.Color(look.trim ?? 0xe3d3b0), trousers = new THREE.Color(look.trousers), shoes = new THREE.Color(look.shoes);
+  const sleeve = look.bare ? -1 : look.sleeves ?? 0.5; // how far down the arm the sleeve goes, in metres
+  for (const side of SIDES) {
+    const s = sign[side], arm = c.arms[side], leg = c.legs[side];
+    const [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
+    const down = (rows, x, y) => rows.map(([d, rx, rz, cz = 0, cx = 0]) => [y - d, rx * limb, rz * limb, cz, x + s * cx]).reverse();
+    const armRows = down([[-0.022, 0.003, 0.004, 0.004, -0.05], [-0.016, 0.03, 0.03, 0.004, -0.04], [0.002, 0.047, 0.046, 0.002, -0.022], [0.03, 0.053, 0.053, 0, -0.006], [0.065, 0.052, 0.054, 0, 0.001], [0.11, 0.048, 0.051, 0, 0.001], [0.16, 0.045, 0.049, -0.002], [0.22, 0.041, 0.043], [0.28, 0.038, 0.04, 0.003], [0.33, 0.041, 0.042], [0.38, 0.039, 0.038], [0.44, 0.033, 0.031], [0.5, 0.0275, 0.0235], [0.535, 0.026, 0.021], [0.555, 0.02, 0.016], [0.56, 0.006, 0.005]], sx, sy);
+    const armGeometry = sculpt(armRows, { n, rows: detail ? 32 : 24,
+      move(p, t) {
+        const d = sy - p.y, wear = d < sleeve ? 0.0055 + 0.0022 * Math.sin(p.y * 95 + t * 3) * bump(0, d, 0, 0.29, 1, 0.09) : 0;
+        p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear;
+        if (d > sleeve) { p.z -= (p.z < 0 ? 0.006 : 0.004) * bump(0, d, 0, p.z < 0 ? 0.16 : 0.12, 1, 0.05); }
+      },
+      tint: (p, col) => { const d = sy - p.y; col.copy(d < sleeve - 0.02 ? shirt : d < sleeve ? trim : skin); if (d > sleeve && d > 0.27 && d < 0.3 && p.z > 0) col.multiplyScalar(0.88); if (look.warpaint && look.bare && Math.abs(d - 0.12) < 0.012) col.set(look.warpaint); } });
+    list.push({ geometry: armGeometry, weigh: (p) => { const d = sy - p.y, top = 1 - ease(-0.03, 0.055, d), low = ease(0.235, 0.325, d); return [[c.torso, top], [arm.upper, (1 - top) * (1 - low)], [arm.lower, low]]; } });
+
+    const boots = look.boots ?? 0.62;
+    const legRows = down([[-0.05, 0.03, 0.04, 0, -0.01], [-0.035, 0.068, 0.08, 0, -0.004], [0.01, 0.083, 0.095], [0.07, 0.086, 0.093], [0.15, 0.08, 0.085, -0.004], [0.25, 0.069, 0.073, -0.005], [0.35, 0.058, 0.061, -0.002], [0.43, 0.053, 0.056, -0.003], [0.48, 0.052, 0.055, 0.001], [0.55, 0.054, 0.059, 0.009], [0.63, 0.05, 0.054, 0.01], [0.72, 0.041, 0.043, 0.005], [0.81, 0.036, 0.038, 0.001], [0.87, 0.034, 0.038], [0.885, 0.01, 0.012]], hx, hy);
+    const legGeometry = sculpt(legRows, { n, rows: detail ? 34 : 26,
+      move(p, t) { const d = hy - p.y, boot = d > boots, wear = boot ? 0.009 + 0.005 * bump(0, d, 0, boots, 1, 0.022) : 0.003 + 0.0025 * Math.sin(p.y * 80 + t * 2) * (bump(0, d, 0, 0.46, 1, 0.07) + bump(0, d, 0, 0.03, 1, 0.05)); p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear; },
+      tint: (p, col) => { const d = hy - p.y; col.copy(d > boots - 0.005 ? shoes : trousers); if (d > boots - 0.005 && d < boots + 0.022) col.multiplyScalar(0.7); else col.multiplyScalar(0.94 + 0.08 * Math.sin(p.y * 80)); } });
+    list.push({ geometry: legGeometry, weigh: (p) => { const d = hy - p.y, top = 1 - ease(-0.03, 0.1, d), low = ease(0.395, 0.505, d); return [[c.torso, top], [leg.upper, (1 - top) * (1 - low)], [leg.lower, low]]; } });
+  }
+  // Tunic skirt or robe, which swings with the legs
+  const skirt = look.skirt ?? 0.2;
+  if (skirt) {
+    const inside = new THREE.Color(look.shirt), wide = lady ? 0.98 : 1, flare = look.robe ? 0.1 : 0.05;
+    const rows = Array.from({ length: look.robe ? 16 : 9 }, (_, i, k = i / (look.robe ? 15 : 8)) => { const y = 0.075 - (skirt + 0.075) * k; return [y, (0.147 + 0.028 * ease(0, 0.35, k) + flare * k) * big * wide, (0.107 + 0.03 * ease(0, 0.35, k) + flare * 1.05 * k) * big]; }).reverse();
+    const fold = look.robe ? 0.011 : 0.006;
+    list.push({ both: true, geometry: sculpt(rows, { n: detail ? 40 : 28, move: (p, t) => { const k = clamp((0.075 - p.y) / skirt, 0, 1), f = fold * k * Math.sin(t * 9 + 1); p.x += f * Math.sin(t); p.z += f * Math.cos(t); },
+      tint: (p, col, t, v) => { col.copy(v < 0.09 ? trim : inside).multiplyScalar(0.88 + 0.14 * Math.sin(t * 9 + 1)); } }),
+      weigh: (p) => { const down = ease(0, 0.24, -p.y) * 0.85, r = ease(-0.09, 0.09, p.x), low = look.robe ? ease(0.42, 0.62, -p.y) * 0.8 : 0; return [[c.torso, 1 - down], [c.legs.left.upper, down * (1 - r) * (1 - low)], [c.legs.right.upper, down * r * (1 - low)], [low ? (r < 0.5 ? c.legs.left.lower : c.legs.right.lower) : c.torso, down * low]]; } });
+  }
+  if (look.cape) {
+    const color = new THREE.Color(look.cape);
+    list.push({ both: true, geometry: sculpt(Array.from({ length: 16 }, (_, i) => { const k = 1 - i / 15; return [0.47 - k * 1.05, 0.15 + k * 0.1, 0.018 + k * 0.022, 0.118 + k * 0.1]; }), { n: 30, move: (p, t) => { p.z += 0.014 * Math.sin(p.x * 42) * clamp((0.4 - p.y), 0, 1) - Math.abs(p.x) * Math.max(0, 0.45 - (0.47 - p.y) * 0.4); }, tint: (p, col) => col.copy(color).multiplyScalar(0.85 + 0.17 * Math.sin(p.x * 42)) }),
+      weigh: (p) => { const down = ease(0.05, 0.6, -p.y) * 0.6, r = ease(-0.1, 0.1, p.x); return [[c.torso, 1 - down], [c.legs.left.upper, down * (1 - r)], [c.legs.right.upper, down * r]]; } });
+  }
+  return list;
 }
 
 function makeCharacter(look, simple = false) {
@@ -614,77 +844,70 @@ function makeCharacter(look, simple = false) {
   scene.add(root);
   const add = (mesh, parent = root) => { parent.add(mesh); return mesh; };
   const group = (...list) => { const g = new THREE.Group(); for (const [geo, mat] of list) part(geo, mat, g); return bake(g); };
-  const m = { skin: paint(look.skin), hair: paint(look.hair), shirt: paint(look.shirt), trousers: paint(look.trousers), shoes: paint(look.shoes), trim: paint(look.trim ?? 0xe3d3b0), leather: paint(0x4a3222), gold: paint(0xd0a344), steel: paint(look.armour === 2 ? 0x5d646e : 0x9aa3ac), dark: paint(look.armour === 2 ? 0x2d3036 : 0x565d66), bone: paint(0xe6dcc4), lips: paint(0xa9584c), shade: paint(new THREE.Color(look.skin).multiplyScalar(0.72)), red: paint(0x8f1518) };
-  const c = { root, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: 15 }, () => V()), cut: 0, stumps: [], blend: 0, saved: null, torsoTurn: Q() };
+  const steel = look.steel ?? 0x9aa3ac;
+  const m = { skin: paint(look.skin), hair: paint(look.hair), shirt: paint(look.shirt), trousers: paint(look.trousers), shoes: paint(look.shoes), trim: paint(look.trim ?? 0xe3d3b0), leather: paint(0x4a3222), gold: paint(0xd0a344), steel: paint(steel), dark: paint(new THREE.Color(steel).multiplyScalar(0.55)), bone: paint(0xe6dcc4), red: paint(0x8f1518) };
+  const c = { root, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: 15 }, () => V()), cut: 0, stumps: [], blend: 0, saved: null, torsoTurn: Q(), build: new Map() };
+  const big = look.big ?? 1;
 
-  c.torso = add(makeTorso(look, m));
+  c.torso = add(makeTorso(look, m, c));
+  c.build.set(c.torso, [V(), Q()]);
   c.pelvis = add(new THREE.Group());
-  c.neck = add(new THREE.Mesh(loft([[-0.1, 0.05], [-0.04, 0.047], [0.04, 0.046], [0.1, 0.05]]), m.skin));
+  c.neck = add(new THREE.Mesh(sculpt([[-0.115, 0.068, 0.062], [-0.08, 0.053, 0.053], [-0.03, 0.047, 0.05], [0.04, 0.046, 0.051], [0.1, 0.048, 0.054]].map(([y, a, b]) => [y, a * (look.female ? 0.86 : big), b * (look.female ? 0.88 : big)]), { n: 22, rows: 9, color: look.skin, move: (p) => { if (p.z < 0) p.z -= 0.005 * bump(p.x, p.y, 0, 0.0, 0.01, 0.014) * (look.female ? 0 : 1); } }), m.skin));
 
-  // Head, centred between the ears, face pointing along -Z
-  c.head = add(new THREE.Group());
-  const skull = makeHead(look, m);
-  c.head.add(bake(skull));
-  c.eyes = [];
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Group();
-    part(new THREE.SphereGeometry(0.0138, 14, 10), paint(0xffffff), eye);
-    part(new THREE.SphereGeometry(0.0082, 12, 8), paint(look.eyes ?? 0x4b6b45), eye).position.z = -0.0072;
-    part(new THREE.SphereGeometry(0.0046, 10, 8), paint(0x17110f), eye).position.z = -0.0118;
-    const model = bake(eye);
-    model.position.set(s * 0.034, 0.017, -0.0845);
-    c.eyes.push(add(model, c.head));
-  }
-  c.mouth = add(new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), paint(0x5a211d)), c.head);
-  c.mouth.position.set(0, -0.0572, -0.0885);
+  c.head = add(new THREE.Group()); // centred between the ears, face pointing along -Z
+  c.head.add(bake(makeHead(look, m)));
+  c.eyes = makeEyes(look, m, c.head);
+  c.mouth = add(new THREE.Mesh(ball(0.009), paint(0x4a1a18)), c.head);
+  c.mouth.position.set(0, -0.0672, -0.0835);
 
   const pieces = {}; // what falls off if a limb is cut
   for (const side of SIDES) {
-    const hand = add(simple ? makeSimpleHand(side, m.skin, look.armour ? m.leather : null) : makeHand(side, m.skin, null));
-    const big = look.armour === 2 ? 1.16 : 1, r = (rows) => rows.map(([y, x]) => [y, x * big]);
-    const upper = [[loft(r([[-0.17, 0.02], [-0.15, 0.05], [-0.09, 0.06], [-0.01, 0.057], [0.07, 0.049], [0.14, 0.045], [0.16, 0.024]])), m.shirt], [loft(r([[0.085, 0.049], [0.09, 0.054], [0.115, 0.053], [0.12, 0.046]])), m.trim]];
-    const lower = [[loft(r([[-0.15, 0.02], [-0.13, 0.041], [-0.08, 0.047], [-0.02, 0.044], [0.06, 0.034], [0.12, 0.0265], [0.14, 0.024], [0.15, 0.01]])), m.skin],
-      [loft(r([[-0.045, 0.046], [-0.04, 0.051], [0.02, 0.046], [0.085, 0.037], [0.09, 0.03]])), look.armour ? m.steel : m.leather]];
-    const shoulder = [[ball(0.062 * big), m.shirt]];
-    if (look.armour) {
-      shoulder.push([loft([[-0.045, 0.092 * big, 0.092 * big], [-0.04, 0.098 * big, 0.098 * big], [0.01, 0.094 * big, 0.094 * big], [0.05, 0.068 * big, 0.068 * big], [0.075, 0.03, 0.03], [0.08, 0.004, 0.004]], 16), m.steel]);
-      shoulder.push([loft([[-0.05, 0.09 * big], [-0.046, 0.102 * big], [-0.034, 0.101 * big], [-0.03, 0.09 * big]], 16), m.dark]);
-    }
-    c.arms[side] = { hand, shoulder: add(group(...shoulder)), upper: add(group(...upper)), elbow: add(new THREE.Mesh(ball(0.045 * big), m.shirt)), lower: add(group(...lower)) };
-
-    const thigh = [[loft(r([[-0.25, 0.03], [-0.22, 0.08], [-0.12, 0.086], [0.02, 0.073], [0.14, 0.06], [0.225, 0.055], [0.245, 0.028]])), m.trousers]];
-    const shin = [[loft(r([[-0.235, 0.028], [-0.21, 0.054], [-0.12, 0.057], [-0.05, 0.05]])), m.trousers], [loft(r([[-0.105, 0.05], [-0.1, 0.066], [-0.075, 0.067], [-0.07, 0.061], [0.02, 0.055], [0.12, 0.044], [0.19, 0.045], [0.215, 0.05], [0.235, 0.03]])), m.shoes]];
-    if (look.armour) shin.push([loft([[-0.12, 0.062 * big, 0.062 * big, 0], [-0.115, 0.074 * big, 0.074 * big], [0, 0.066 * big, 0.066 * big], [0.12, 0.053 * big, 0.053 * big], [0.125, 0.045, 0.045]]), m.steel]);
+    const s = sign[side], hand = add(simple ? makeSimpleHand(side, m.skin, look.gloves ? paint(look.gloves) : null) : makeHand(side, m.skin, null));
+    const lower = [[loft([[-0.055, 0.044 * big], [-0.05, 0.051 * big], [0.0, 0.049 * big], [0.075, 0.037 * big], [0.08, 0.03]]), look.plate ? m.steel : m.leather]];
+    if (!look.plate) for (const y of [-0.03, 0.03]) lower.push([loft([[y - 0.007, 0.043 * big], [y - 0.005, 0.0525 * big - (y + 0.03) * 0.12], [y + 0.005, 0.052 * big - (y + 0.03) * 0.12], [y + 0.007, 0.043 * big]]), m.gold]);
+    const shoulder = [];
+    if (look.plate) for (let i = 0; i < 3; i++) shoulder.push([loft([[-0.052 - i * 0.03, (0.074 + i * 0.002) * big], [-0.048 - i * 0.03, (0.083 + i * 0.001) * big], [-0.01 - i * 0.03, (0.08 - i * 0.004) * big], [0.028 - i * 0.03, (0.058 - i * 0.002) * big], [0.05 - i * 0.03, (0.026) * big], [0.055 - i * 0.03, 0.003]].slice(0, i ? 3 : 6), 18), i % 2 ? m.dark : m.steel]);
+    c.arms[side] = { hand, shoulder: add(shoulder.length ? group(...shoulder) : new THREE.Group()), upper: add(new THREE.Group()), elbow: add(look.plate ? group([loft([[-0.03, 0.03], [-0.02, 0.047 * big], [0.02, 0.047 * big], [0.03, 0.03]]), m.dark]) : new THREE.Group()), lower: add(look.bracers === false ? new THREE.Group() : group(...lower)) };
+    const shin = look.plate ? [[loft([[-0.165, 0.055 * big, 0.058 * big], [-0.16, 0.066 * big, 0.071 * big, 0.004], [-0.08, 0.066 * big, 0.07 * big, 0.007], [0.04, 0.056 * big, 0.057 * big, 0.003], [0.14, 0.05 * big, 0.052 * big], [0.145, 0.04, 0.042]]), m.steel]] : [];
     const boot = new THREE.Group();
-    const foot = part(loft([[-0.062, 0.014, 0.018], [-0.05, 0.036, 0.036, 0.003], [-0.015, 0.045, 0.046, 0.008], [0.04, 0.043, 0.04, 0.0], [0.095, 0.047, 0.029, -0.012], [0.14, 0.041, 0.022, -0.02], [0.168, 0.02, 0.012, -0.026]]), m.shoes, boot);
-    foot.rotation.x = -Math.PI / 2; foot.position.set(0, -0.036, 0);
-    const sole = part(loft([[-0.066, 0.02, 0.006], [-0.05, 0.04, 0.008], [0.03, 0.043, 0.008], [0.1, 0.05, 0.008], [0.15, 0.042, 0.008], [0.176, 0.015, 0.005]]), m.dark, boot);
-    sole.rotation.x = -Math.PI / 2; sole.position.y = -0.072;
-    c.legs[side] = { upper: add(group(...thigh)), knee: add(group([ball(0.057 * big), look.armour ? m.steel : m.trousers])), lower: add(group(...shin)), shoe: add(bake(boot)) };
+    const foot = part(sculpt([[-0.066, 0.01, 0.014, 0.004], [-0.056, 0.032, 0.034, 0.004], [-0.025, 0.041, 0.046, 0.008], [0.02, 0.04, 0.043, 0.004], [0.065, 0.043, 0.034, -0.006], [0.11, 0.0475, 0.026, -0.014], [0.15, 0.042, 0.021, -0.019], [0.178, 0.024, 0.014, -0.024], [0.186, 0.006, 0.005, -0.026]], { n: 18, rows: 18, color: look.shoes }), m.shoes, boot);
+    foot.rotation.x = -Math.PI / 2; foot.position.set(0, -0.037, 0);
+    const sole = part(loft([[-0.07, 0.012, 0.005], [-0.058, 0.035, 0.008], [0, 0.036, 0.008], [0.05, 0.04, 0.008], [0.12, 0.049, 0.008], [0.165, 0.036, 0.008], [0.188, 0.012, 0.004]]), m.leather, boot);
+    sole.rotation.x = -Math.PI / 2; sole.position.y = -0.0725;
+    if (look.plate) { const cap = part(loft([[0.02, 0.043, 0.03], [0.06, 0.05, 0.036], [0.12, 0.054, 0.03], [0.17, 0.034, 0.022], [0.19, 0.008, 0.008]]), m.steel, boot); cap.rotation.x = -Math.PI / 2; cap.position.y = -0.044; }
+    c.legs[side] = { upper: add(new THREE.Group()), knee: add(look.plate ? group([loft([[-0.045, 0.035], [-0.03, 0.062 * big], [0.03, 0.062 * big], [0.045, 0.035]]), m.dark]) : new THREE.Group()), lower: add(shin.length ? group(...shin) : new THREE.Group()), shoe: add(bake(boot)) };
     c.feet[side] = { pos: V(), from: V(), t: 1, yaw: 0, ready: false };
+    // Where each limb is while the body is being built
+    const [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
+    c.build.set(c.arms[side].upper, [V(sx, sy - UPPER_ARM / 2, 0), Q().copy(FLIP)]); c.build.set(c.arms[side].lower, [V(sx, sy - UPPER_ARM - FOREARM / 2, 0), Q().copy(FLIP)]);
+    c.build.set(c.legs[side].upper, [V(hx, hy - THIGH / 2, 0), Q().copy(FLIP)]); c.build.set(c.legs[side].lower, [V(hx, hy - THIGH - SHIN / 2, 0), Q().copy(FLIP)]);
     if (simple && side === 'right') {
-      const loose = (...meshes) => { const g = new THREE.Group(); for (const [mesh, y, turn] of meshes) { const x = new THREE.Mesh(mesh.geometry, mesh.material); x.position.y = y; if (turn) x.rotation.x = turn; g.add(x); } const cap = part(ball(0.036), m.red, g); cap.position.y = meshes[0][3]; return bake(g); };
-      pieces.arm = loose([c.arms[side].lower, 0, 0, -0.13], [hand.userData.open, 0.175, Math.PI / 2]);
-      pieces.leg = loose([c.legs[side].lower, 0, 0, -0.21], [c.legs[side].shoe, 0.215, Math.PI]);
+      const loose = (rows, tint, extras, capAt, capSize) => { const g = new THREE.Group(); part(sculpt(rows, { n: 14, rows: 12, tint }), m.skin, g); for (const [mesh, y, turn] of extras) { const x = new THREE.Mesh(mesh.geometry, mesh.material); x.position.y = y; if (turn) x.rotation.x = turn; g.add(x); } part(ball(capSize), m.red, g).position.y = capAt; return bake(g); };
+      const cloth = new THREE.Color(look.bare || (look.sleeves ?? 0.5) < 0.4 ? look.skin : look.shirt), pants = new THREE.Color(look.trousers), leather = new THREE.Color(look.shoes);
+      pieces.arm = loose([[-0.135, 0.03], [-0.12, 0.041], [-0.06, 0.042], [0.04, 0.034], [0.12, 0.026], [0.14, 0.012]], (p, col) => col.copy(cloth), [...(c.arms[side].lower.geometry ? [[c.arms[side].lower, 0]] : []), [hand.userData.open, 0.175, Math.PI / 2]], -0.128, 0.034);
+      pieces.leg = loose([[-0.215, 0.04], [-0.2, 0.054], [-0.1, 0.058], [0.02, 0.052], [0.14, 0.045], [0.21, 0.044], [0.225, 0.015]], (p, col) => col.copy(p.y < -0.05 ? pants : leather), [...(c.legs[side].lower.geometry ? [[c.legs[side].lower, 0]] : []), [c.legs[side].shoe, 0.215, Math.PI]], -0.206, 0.046);
     }
   }
   if (simple) {
-    const g = new THREE.Group(), x = new THREE.Mesh(c.head.children[0].geometry, bakedPaint), cap = part(ball(0.036), m.red, g);
-    g.add(x); cap.position.y = -0.11;
+    const g = new THREE.Group();
+    for (const x of c.head.children) if (x !== c.mouth) { const y = new THREE.Mesh(x.geometry, bakedPaint); y.position.copy(x.position); if (x.geometry === c.eyes[0].lid.geometry || x.geometry === c.eyes[1].lid.geometry) y.rotation.x = -0.82; g.add(y); }
+    part(ball(0.04), m.red, g).position.set(0, -0.105, 0.008);
     pieces.head = bake(g);
   }
   c.pieces = pieces;
   // Red caps, only shown where something is missing: head, left arm, right arm, left leg, right leg
-  for (const size of [0.044, 0.045, 0.045, 0.058, 0.058]) { const s = add(new THREE.Mesh(ball(size), m.red)); s.scale.setScalar(0.0001); c.stumps.push(s); }
-  joinCharacter(c);
+  for (const size of [0.046, 0.041, 0.041, 0.055, 0.055]) { const s = add(new THREE.Mesh(ball(size), m.red)); s.scale.setScalar(0.0001); c.stumps.push(s); }
+  joinCharacter(c, softParts(look, c));
+  blinkEyes(c, false);
   c.shadow = makeShadow(0.3, root);
   detail = 1;
   return c;
 }
 
 // Turns all the body parts into one single shape that bends, which is much faster to draw
-function joinCharacter(c) {
-  const bones = [], P = [], N = [], C = [], I = [], SI = [], SW = [];
+function joinCharacter(c, soft) {
+  const bones = [], undo = [], P = [], N = [], C = [], I = [], SI = [], SW = [];
+  const still = () => new THREE.Matrix4();
   (function walk(o) {
     for (const child of o.children) {
       if (child.geometry) {
@@ -695,11 +918,28 @@ function joinCharacter(c) {
         for (let i = 0; i < count; i++) { if (!color) C.push(col.r, col.g, col.b); SI.push(bones.length, 0, 0, 0); SW.push(1, 0, 0, 0); }
         for (const i of child.geometry.index.array) I.push(start + i);
         child.visible = false; // drawn as part of the joined shape instead
-        bones.push(child);
+        bones.push(child); undo.push(still());
       }
       walk(child);
     }
   })(c.root);
+  // Soft parts follow up to four body parts at once, so elbows and knees bend smoothly
+  const number = new Map(), p = V();
+  for (const [bone, [pos, quat]] of c.build) { number.set(bone, bones.length); bones.push(bone); undo.push(new THREE.Matrix4().compose(pos, quat, V(1, 1, 1)).invert()); }
+  for (const { geometry, weigh, both } of soft) {
+    const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array, col = geometry.attributes.color.array;
+    for (const inside of both ? [false, true] : [false]) { // cloth can be seen from both sides
+      const start = P.length / 3;
+      for (let i = 0; i < pos.length; i += 3) {
+        p.set(pos[i], pos[i + 1], pos[i + 2]);
+        const w = weigh(p), flip = inside ? -1 : 1, dim = inside ? 0.6 : 1;
+        P.push(p.x, p.y, p.z); N.push(nor[i] * flip, nor[i + 1] * flip, nor[i + 2] * flip); C.push(col[i] * dim, col[i + 1] * dim, col[i + 2] * dim);
+        for (let k = 0; k < 4; k++) { SI.push(w[k] ? number.get(w[k][0]) : 0); SW.push(w[k] ? w[k][1] : 0); }
+      }
+      const x = geometry.index.array;
+      for (let i = 0; i < x.length; i += 3) inside ? I.push(start + x[i], start + x[i + 2], start + x[i + 1]) : I.push(start + x[i], start + x[i + 1], start + x[i + 2]);
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3));
@@ -710,7 +950,15 @@ function joinCharacter(c) {
   c.skin = new THREE.SkinnedMesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
   c.skin.frustumCulled = false;
   c.root.add(c.skin);
-  c.skin.bind(new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())), new THREE.Matrix4());
+  c.skin.bind(new THREE.Skeleton(bones, undo), new THREE.Matrix4());
+}
+// Points a limb from a to b, turning it as little as possible from the part it is joined to
+function aimLimb(bone, a, b, length, from) {
+  d1.subVectors(b, a);
+  const len = d1.length() || 0.001;
+  bone.position.copy(a).addScaledVector(d1, 0.5);
+  bone.quaternion.copy(from).premultiply(qTmp.setFromUnitVectors(d3.set(0, 1, 0).applyQuaternion(from), d1.divideScalar(len)));
+  bone.scale.set(1, len / length, 1);
 }
 
 const d1 = V(), d2 = V(), d3 = V();
@@ -773,7 +1021,7 @@ function updateFeet(c, hip, yaw, dt) {
 function bodyFromHead(eye, headQuat, yaw) {
   const turn = yawTurn(yaw);
   const headPos = V(0, -0.02, 0.09).applyQuaternion(headQuat).add(eye);
-  const neck = V(0, -0.17, 0.02).applyQuaternion(turn).add(headPos);
+  const neck = V(0, -0.145, 0.02).applyQuaternion(turn).add(headPos);
   const hip = V(neck.x, clamp(eye.y * 0.58, 0.25, 1.4), neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
   if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2, neck.y - 0.3);
   return { headPos, neck, hip };
@@ -785,23 +1033,26 @@ const mainParts = (c) => [c.torso, c.neck, c.head, ...SIDES.flatMap((s) => [...O
 function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
   const j = c.j, hip = j[J.hip], neck = j[J.neck];
   c.torsoTurn.copy(torso);
+  const limbStart = Q().copy(torso).multiply(FLIP);
   c.torso.position.copy(hip); c.torso.quaternion.copy(torso);
   c.torso.scale.set(1, clamp(hip.distanceTo(neck) / SPINE, 0.4, 1.8), 1);
   c.pelvis.position.copy(hip);
-  placeLimb(c.neck, V().lerpVectors(hip, neck, 0.95), j[J.head], 0.2);
+  aimLimb(c.neck, V().lerpVectors(hip, neck, 0.95), j[J.head], 0.2, torso);
   c.head.position.copy(j[J.head]); c.head.quaternion.copy(headQuat);
   c.head.scale.setScalar(1);
   for (const side of SIDES) {
     const arm = c.arms[side], leg = c.legs[side], at = (n) => j[jointOf(n, side)];
     arm.shoulder.position.copy(at('sh')); arm.shoulder.quaternion.copy(torso).multiply(qTmp.setFromAxisAngle(V(0, 0, 1), -sign[side] * 0.45));
     arm.elbow.position.copy(at('el'));
-    placeLimb(arm.upper, at('sh'), at('el'), UPPER_ARM);
-    placeLimb(arm.lower, at('el'), at('ha'), FOREARM);
+    aimLimb(arm.upper, at('sh'), at('el'), UPPER_ARM, limbStart);
+    aimLimb(arm.lower, at('el'), at('ha'), FOREARM, arm.upper.quaternion);
+    arm.elbow.quaternion.copy(arm.upper.quaternion).slerp(arm.lower.quaternion, 0.5);
     arm.hand.position.copy(handSpots[side]); arm.hand.quaternion.copy(handQuats[side]);
     arm.hand.scale.setScalar(1);
     leg.knee.position.copy(at('kn'));
-    placeLimb(leg.upper, at('hp'), at('kn'), THIGH);
-    placeLimb(leg.lower, at('kn'), at('an'), SHIN);
+    aimLimb(leg.upper, at('hp'), at('kn'), THIGH, limbStart);
+    aimLimb(leg.lower, at('kn'), at('an'), SHIN, leg.upper.quaternion);
+    leg.knee.quaternion.copy(leg.upper.quaternion).slerp(leg.lower.quaternion, 0.5);
     leg.shoe.position.copy(at('an')); leg.shoe.quaternion.copy(shoeQuats[side]);
     leg.shoe.scale.setScalar(1);
   }
@@ -821,8 +1072,8 @@ function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
   });
   if (cut & CUT.head) { c.head.scale.setScalar(none); c.neck.scale.setScalar(none); }
   for (const side of SIDES) {
-    if (cut & (side === 'left' ? CUT.armL : CUT.armR)) { c.arms[side].lower.scale.setScalar(none); c.arms[side].hand.scale.setScalar(none); }
-    if (cut & (side === 'left' ? CUT.legL : CUT.legR)) { c.legs[side].lower.scale.setScalar(none); c.legs[side].shoe.scale.setScalar(none); }
+    if (cut & (side === 'left' ? CUT.armL : CUT.armR)) { c.arms[side].lower.position.copy(j[jointOf('el', side)]); c.arms[side].lower.scale.setScalar(none); c.arms[side].hand.scale.setScalar(none); }
+    if (cut & (side === 'left' ? CUT.legL : CUT.legR)) { c.legs[side].lower.position.copy(j[jointOf('kn', side)]); c.legs[side].lower.scale.setScalar(none); c.legs[side].shoe.scale.setScalar(none); }
   }
   c.shadow.position.set(hip.x, 0.006, hip.z);
 }
@@ -1111,6 +1362,14 @@ function updateAir(dt) {
 
 let mapNumber = -1, map = MAPS[0];
 const tables = []; // every solid thing in this map
+// Sets the light for this map, or cold grey light while time is stopped
+function paintSky() {
+  const cold = stopped > 0, grey = (color, k) => { const c = new THREE.Color(color), g = c.r * 0.3 + c.g * 0.55 + c.b * 0.15; return cold ? c.lerp(new THREE.Color().setRGB(g * 0.75, g * 0.85, g * 1.15), k) : c; };
+  scene.background.copy(grey(map.sky, 0.85));
+  scene.fog.color.copy(grey(map.sky, 0.85)); scene.fog.near = map.near; scene.fog.far = map.far;
+  sky.color.copy(grey(map.up, 0.9)); sky.groundColor.copy(grey(map.down, 0.9)); sky.intensity = map.ambient * (cold ? 0.75 : 1);
+  sun.color.copy(grey(map.sun, 0.9)); sun.intensity = map.power * (cold ? 0.8 : 1);
+}
 function showMap(n) {
   if (n === mapNumber || !MAPS[n]) return;
   mapNumber = n;
@@ -1120,10 +1379,7 @@ function showMap(n) {
   tables.push(...furniture.solids, ...map.solids);
   gong.visible = gongStand.visible = n > 0;
   if (n > 0) tables.push(gongBox);
-  scene.background.set(map.sky);
-  scene.fog.color.set(map.sky); scene.fog.near = map.near; scene.fog.far = map.far;
-  sky.color.set(map.up); sky.groundColor.set(map.down); sky.intensity = map.ambient;
-  sun.color.set(map.sun); sun.intensity = map.power;
+  paintSky();
   floor.material.color.set(map.ground);
   const kind = AIR_KINDS[map.air];
   air.visible = !!kind;
@@ -1185,6 +1441,7 @@ addBox(-1.2, 0.18, -3, 0.36, 0.36, 0.36, 0x8a6238);
 
 function resetObjects() {
   for (const o of objects) {
+    if (o.gear !== undefined && o.holder !== null) continue; // someone is using it
     if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
     o.holder = null; o.grace = 0; o.stuck = null;
     o.pos.copy(o.start);
@@ -1232,7 +1489,7 @@ function land(o, dt) {
 }
 function stepObjects(dt) {
   for (const o of objects) {
-    if (o.heldBy || o.stuck || driven(o)) { measure(o); continue; }
+    if (o.heldBy || o.stuck || parked(o) || driven(o)) { measure(o); continue; }
     o.vel.y -= GRAVITY * dt;
     const oldBottom = o.pos.y - o.ext.y;
     o.pos.addScaledVector(o.vel, dt);
@@ -1257,7 +1514,7 @@ function stepObjects(dt) {
   // Objects bumping into, and stacking on, each other
   for (let i = 0; i < objects.length; i++) for (let j = i + 1; j < objects.length; j++) {
     const a = objects[i], b = objects[j];
-    if ((a.heldBy && b.heldBy) || a.stuck || b.stuck) continue;
+    if ((a.heldBy && b.heldBy) || a.stuck || b.stuck || parked(a) || parked(b) || a.heldBy?.holster || b.heldBy?.holster) continue;
     const dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y, dz = b.pos.z - a.pos.z;
     const px = a.ext.x + b.ext.x - Math.abs(dx), py = a.ext.y + b.ext.y - Math.abs(dy), pz = a.ext.z + b.ext.z - Math.abs(dz);
     if (px <= 0 || py <= 0 || pz <= 0) continue;
@@ -1280,13 +1537,15 @@ function updateShadows() {
   for (const o of objects) {
     let y = 0;
     for (const t of tables) if (Math.abs(o.pos.x - t.x) < t.hx && Math.abs(o.pos.z - t.z) < t.hz && o.pos.y > t.height) y = t.height;
+    o.mesh.visible = !parked(o);
+    o.shadow.visible = o.mesh.visible && !o.heldBy?.holster;
     o.shadow.position.set(o.pos.x, y + 0.004, o.pos.z);
   }
 }
 
 // ===== THE BOOK OF RULES =====
 // Change the settings here. Everyone in the room can use it.
-const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true };
+const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true, type: -1 }; // type -1 is a mix of everything
 const LEVELS = [{ name: 'Easy', damage: 8, slow: 1.45, health: 0.75 }, { name: 'Normal', damage: ENEMY_DAMAGE, slow: 1, health: 1 }, { name: 'Hard', damage: 22, slow: 0.72, health: 1.35 }];
 const BOOK_W = 0.72, BOOK_H = 0.46;
 const bookTurn = Q().setFromAxisAngle(V(1, 0, 0), -0.75);
@@ -1307,17 +1566,26 @@ pageMesh.position.copy(BOOK); pageMesh.quaternion.copy(bookTurn);
 const bookDot = part(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshBasicMaterial({ color: 0xc8501f }));
 bookDot.visible = false;
 
+let bookPage = 0; // 0 is the rules, 1 is the classes. Each player turns their own pages
 let travel = 0, bookHover = -1, bookDrawn = '', bookRest = 0;
 // Every button on the page: position, size, words, whether it is switched on, and what it does
 function bookButtons() {
   const b = [], add = (x, y, w, h, text, on, action, big) => b.push({ x, y, w, h, text, on, action, big });
-  add(50, 130, 235, 72, 'Waves', !rules.sandbox, { sandbox: false });
-  add(295, 130, 235, 72, 'Sandbox', rules.sandbox, { sandbox: true });
-  add(50, 272, 110, 84, '−', false, { count: Math.max(1, rules.count - 1) }, true);
-  add(420, 272, 110, 84, '+', false, { count: Math.min(MAX_ENEMIES, rules.count + 1) }, true);
-  LEVELS.forEach((l, i) => add(50 + i * 163, 430, 153, 72, l.name, rules.level === i, { level: i }));
-  add(50, 580, 235, 72, 'Enemies: ' + (rules.fight ? 'fight' : 'calm'), rules.fight, { fight: !rules.fight });
-  add(295, 580, 235, 72, 'Red spray: ' + (rules.spray ? 'on' : 'off'), rules.spray, { spray: !rules.spray });
+  add(50, 672, 235, 52, 'Rules', bookPage === 0, { page: 0 });
+  add(295, 672, 235, 52, 'Classes', bookPage === 1, { page: 1 });
+  if (bookPage === 1) {
+    CLASSES.forEach((c, i) => add(50, 98 + i * 79, 480, 68, c.name, i === myClass, { cls: i }));
+    return b;
+  }
+  add(50, 112, 235, 66, 'Waves', !rules.sandbox, { sandbox: false });
+  add(295, 112, 235, 66, 'Sandbox', rules.sandbox, { sandbox: true });
+  add(50, 226, 110, 74, '−', false, { count: Math.max(1, rules.count - 1) }, true);
+  add(420, 226, 110, 74, '+', false, { count: Math.min(MAX_ENEMIES, rules.count + 1) }, true);
+  add(50, 352, 80, 66, '‹', false, { type: rules.type < 0 ? TYPES.length - 1 : rules.type - 1 }, true);
+  add(450, 352, 80, 66, '›', false, { type: rules.type >= TYPES.length - 1 ? -1 : rules.type + 1 }, true);
+  LEVELS.forEach((l, i) => add(50 + i * 163, 470, 153, 66, l.name, rules.level === i, { level: i }));
+  add(50, 590, 235, 66, 'Enemies: ' + (rules.fight ? 'fight' : 'calm'), rules.fight, { fight: !rules.fight });
+  add(295, 590, 235, 66, 'Red spray: ' + (rules.spray ? 'on' : 'off'), rules.spray, { spray: !rules.spray });
   [1, 2, 3].forEach((n, i) => add(622, 130 + i * 82, 480, 72, MAPS[n].name, rules.map === n, { map: n }));
   const away = mapNumber !== rules.map;
   add(622, 430, 480, 100, travel > 0 ? 'Leaving in ' + Math.ceil(travel) + '… (stop)' : away ? 'Start' : rules.sandbox ? 'Bring in enemies' : waveOn || nextWave > 0 ? 'Stop waves' : 'Start waves', true, 'start', true);
@@ -1326,7 +1594,7 @@ function bookButtons() {
   return b;
 }
 function drawBook() {
-  const buttons = bookButtons(), key = JSON.stringify(buttons.map((b) => [b.text, b.on])) + rules.count + bookHover;
+  const buttons = bookButtons(), key = JSON.stringify(buttons.map((b) => [b.text, b.on])) + rules.count + ' ' + rules.type + ' ' + bookPage + ' ' + bookHover;
   if (key === bookDrawn) return;
   bookDrawn = key;
   const { g, texture } = page;
@@ -1336,9 +1604,27 @@ function drawBook() {
   g.fillStyle = fold; g.fillRect(500, 0, 152, 736);
   g.textBaseline = 'middle'; g.textAlign = 'center';
   const words = (text, x, y, size, color = '#3a2417', weight = 700) => { g.fillStyle = color; g.font = weight + ' ' + size + 'px system-ui, sans-serif'; g.fillText(text, x, y); };
-  words('Book of rules', 290, 62, 50, '#7a2622'); words('Where to fight', 862, 62, 50, '#7a2622');
-  words('How many enemies', 290, 240, 32); words(String(rules.count), 290, 315, 76);
-  words('How tough', 290, 400, 32); words('More rules', 290, 548, 32);
+  if (bookPage === 1) {
+    // The class you are looking at, or the one you are using
+    const c = CLASSES[buttons[bookHover]?.action.cls ?? myClass];
+    words('Choose your class', 290, 52, 48, '#7a2622'); words(c.name, 862, 66, 58, '#7a2622');
+    c.about.forEach((line, i) => words(line, 862, 136 + i * 42, 34, '#3a2417', 600));
+    [['Health', c.health], ['Speed', c.speed], ['Weapons', c.fist > 2 ? 1.5 : c.weapon], ['Magic', c.spell * (c.heal ? 1.3 : 1)]].forEach(([name, v], i) => {
+      const y = 300 + i * 58;
+      g.textAlign = 'left'; words(name, 630, y, 32); g.textAlign = 'center';
+      g.fillStyle = '#d2bd90'; g.fillRect(800, y - 14, 300, 28);
+      g.fillStyle = '#c8501f'; g.fillRect(800, y - 14, 300 * clamp((v - 0.4) / 1.2, 0.08, 1), 28);
+    });
+    words('Special', 862, 545, 32, '#7a2622');
+    const [a, z] = [c.perk.lastIndexOf(' ', 24), c.perk]; // two lines if it is long
+    if (z.length > 26) { words(z.slice(0, a), 862, 590, 34, '#3a2417', 600); words(z.slice(a + 1), 862, 632, 34, '#3a2417', 600); } else words(z, 862, 590, 34, '#3a2417', 600);
+    words(c.gear.length ? 'Carries: ' + [...new Set(c.gear.map((x) => x[0]))].join(' and ') + (c.name === 'Rogue' ? 's' : '') : 'Carries: nothing', 862, 694, 32);
+  } else {
+  words('Book of rules', 290, 56, 50, '#7a2622'); words('Where to fight', 862, 62, 50, '#7a2622');
+  words('How many enemies', 290, 203, 30); words(String(rules.count), 290, 265, 70);
+  words('Which enemies', 290, 328, 30); words(rules.type < 0 ? 'Mixed' : TYPES[rules.type].name, 290, 387, 46, '#7a2622');
+  words('How tough', 290, 446, 30); words('More rules', 290, 565, 30);
+  }
   buttons.forEach((b, i) => {
     g.fillStyle = b.on ? (b.action === 'start' ? '#c8501f' : '#7a2622') : i === bookHover ? '#cdb588' : '#ddcaa0';
     g.fillRect(b.x, b.y, b.w, b.h);
@@ -1364,7 +1650,9 @@ function pressBook(i) {
   if (!b || bookRest > 0) return false;
   bookRest = 0.35;
   sound('page', BOOK);
-  if (net.mode === 'client') send({ t: 'rule', a: b.action }); else useRule(b.action);
+  if (b.action.page !== undefined) bookPage = b.action.page;
+  else if (b.action.cls !== undefined) chooseClass(b.action.cls);
+  else if (net.mode === 'client') send({ t: 'rule', a: b.action }); else useRule(b.action);
   return true;
 }
 function useRule(action) {
@@ -1382,6 +1670,7 @@ function setRules(change) {
   if (typeof change.sandbox === 'boolean' && change.sandbox !== rules.sandbox) { rules.sandbox = change.sandbox; stopWaves(); }
   if (Number.isInteger(change.count)) rules.count = clamp(change.count, 1, MAX_ENEMIES);
   if (Number.isInteger(change.map)) { rules.map = clamp(change.map, 1, MAPS.length - 1); travel = 0; }
+  if (Number.isInteger(change.type)) rules.type = clamp(change.type, -1, TYPES.length - 1);
   if (Number.isInteger(change.level)) rules.level = clamp(change.level, 0, 2);
   if (typeof change.fight === 'boolean') rules.fight = change.fight;
   if (typeof change.spray === 'boolean') rules.spray = change.spray;
@@ -1429,10 +1718,10 @@ function updateBook(dt) {
 const STICKS = [];
 {
   const add = (a, b, length, stiff = 1, onlyMin = false) => STICKS.push({ a: J[a], b: J[b], length, stiff, onlyMin });
-  add('neck', 'hip', SPINE); add('head', 'neck', 0.18);
+  add('neck', 'hip', SPINE); add('head', 'neck', 0.155);
   add('shL', 'shR', 0.344); add('hpL', 'hpR', 0.17);
   for (const [s, o] of [['L', 'R'], ['R', 'L']]) {
-    add('neck', 'sh' + s, 0.186); add('sh' + s, 'hip', 0.472); add('head', 'sh' + s, 0.303, 0.35);
+    add('neck', 'sh' + s, 0.186); add('sh' + s, 'hip', 0.472); add('head', 'sh' + s, 0.283, 0.35);
     add('hip', 'hp' + s, 0.087); add('hp' + s, 'neck', 0.537); add('sh' + s, 'hp' + s, 0.468); add('sh' + s, 'hp' + o, 0.527);
     add('sh' + s, 'el' + s, UPPER_ARM); add('el' + s, 'ha' + s, FOREARM);
     add('hp' + s, 'kn' + s, THIGH); add('kn' + s, 'an' + s, SHIN);
@@ -1440,7 +1729,7 @@ const STICKS = [];
     add('ha' + s, 'sh' + s, 0.2, 1, true); add('an' + s, 'hp' + s, 0.4, 1, true);
     add('kn' + s, 'neck', 0.5, 1, true); add('el' + s, 'hip', 0.2, 1, true); add('ha' + s, 'neck', 0.17, 1, true);
   }
-  add('knL', 'knR', 0.13, 1, true); add('anL', 'anR', 0.12, 1, true); add('head', 'hip', 0.56, 1, true);
+  add('knL', 'knR', 0.13, 1, true); add('anL', 'anR', 0.12, 1, true); add('head', 'hip', 0.54, 1, true);
 }
 const JOINT_SIZE = [0.11, 0.08, 0.11, 0.08, 0.08, 0.05, 0.05, 0.045, 0.045, 0.09, 0.09, 0.06, 0.06, 0.06, 0.06];
 const oldSpots = Array.from({ length: 15 }, () => V());
@@ -1607,7 +1896,8 @@ function cutOff(f, zone, push) {
   sprays.push({ f, from: limb.from, to: limb.to, life: 1.5, next: 0 });
   spray(a, way, 14, 2.8);
   sound('slice', a);
-  if (zone === 3) dropWeapon(f, push);
+  if (zone === (f.kind === 'bow' ? 2 : 3)) dropWeapon(f, push);
+  if (zone === 2) dropShield(f, push);
 }
 function dropWeapon(f, push = V()) {
   if (!f.weapon || !f.armed) return;
@@ -1625,7 +1915,7 @@ camera.position.y = EYE_HEIGHT;
 player.position.copy(START);
 player.add(camera);
 scene.add(player);
-const me = makeCharacter(PLAYER_LOOK);
+let me = makeCharacter(PLAYER_LOOK);
 let myYaw = 0, myHealth = 100, sinceHurt = 99, hurtFlash = 0, knockedOut = 0;
 
 // Red tint when you are hit
@@ -1783,7 +2073,7 @@ function nearestObject(hand) {
 function aimedObject(from, direction, reach, width) {
   let best = null, bestScore = width;
   for (const o of objects) {
-    if (!isFree(o) || o.heldBy) continue;
+    if (!isFree(o) || o.heldBy || parked(o)) continue;
     const to = V().subVectors(o.pos, from), d = to.length();
     const score = to.divideScalar(d || 1).dot(direction);
     if (d < reach && score > bestScore) { best = o; bestScore = score; }
@@ -1857,10 +2147,11 @@ function letGo(hand, throwVelocity) {
   o.heldBy = null;
   o.holder = null;
   o.grace = 0.6;
+  o.boost = mine().weapon * (mine().name === 'Rogue' ? 1.6 : 1); // throwing damage
   o.vel.copy(throwVelocity || hand.vel);
   if (o.vel.length() > 14) o.vel.multiplyScalar(14 / o.vel.length());
   o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
-  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: pack(o.vel) });
+  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: pack(o.vel), b: o.boost });
 }
 function carry(hand, dt) {
   const o = hand.held;
@@ -1912,10 +2203,12 @@ function checkHits(hand, dt) {
       // Moving point first into the body or head is a stab, anything else is a swing
       const stab = axis && i < 2 && hit.zone < 2 && direction.dot(axis) > 0.72 && speed > 1.4 && f.id;
       const damage = stab ? w.damage * 1.5 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) : 7 * clamp(speed / 4, 0.5, 1.5);
+      const sneaky = fromBehind(f, direction);
       const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : speed * 0.5;
-      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage, flags: w?.sharp && !stab && speed > 3 ? SHARP : 0 });
+      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), flags: w?.sharp && !stab && speed > 3 ? SHARP : 0 });
       if (w?.sharp && f.id) { spray(hit.point, out, stab ? 10 : 7); sound('slice', hit.point); }
       else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
+      if (sneaky) burst(hit.point, 0xffe08a, 18, 3);
       if (stab) { hit.point.copy(b); startStab(hand, f, hit, axis); buzz(hand, 1, 140); return; }
       hand.cooldowns[f.id] = 0.4;
       buzz(hand, 0.9, 90);
@@ -1926,7 +2219,7 @@ function checkHits(hand, dt) {
 // ----- Getting hit, and blocking -----
 function hurtMe(amount) {
   if (knockedOut > 0) return;
-  myHealth = Math.max(0, myHealth - amount);
+  myHealth = Math.max(0, myHealth - amount / mine().health);
   sinceHurt = 0;
   hurtFlash = 1;
   sound('hurt');
@@ -1950,7 +2243,7 @@ function kick() {
       const j = f.body.j[J.hip], to = V(j.x - from.x, 0, j.z - from.z), d = to.length();
       if (d > 1.25 || to.divideScalar(d || 1).dot(way) < 0.6) continue;
       landed = true;
-      hurtFighter(f, { dir: way, power: 4.2, damage: 12, flags: KNOCK });
+      hurtFighter(f, { dir: way, power: 4.2, damage: 12 * mine().kick, flags: KNOCK });
       burst(V(j.x, Math.max(0.2, j.y), j.z).addScaledVector(way, -0.15), 0xffffff, 10, 2.5);
     }
     if (net.mode === 'client') send({ t: 'shove', p: pack(from), v: pack(way) }); else shoveObjects(from, way);
@@ -1978,7 +2271,7 @@ function gapBetween(a0, a1, b0, b1) {
 function checkEnemyBlades() {
   if (knockedOut > 0) return;
   for (const f of fighters) {
-    if (f.state !== 'swing' || !f.armed || f.doneWith === f.swings) continue;
+    if (f.state !== 'swing' || !f.armed || stopped > 0 || f.doneWith === f.swings) continue;
     const [a, b] = f.blade;
     for (const side of SIDES) {
       const o = myHands[side].held;
@@ -1991,6 +2284,7 @@ function checkEnemyBlades() {
       if (block.gap < (o.weapon?.shield || 0.09)) {
         f.doneWith = f.swings;
         burst(block.where, 0xffd27a, 18, 3.5);
+        if (mine().name === 'Warrior') myHealth = Math.min(100, myHealth + 5);
         sound('clang', block.where);
         buzz(myHands[side], 1, 120);
         if (net.mode === 'client') send({ t: 'parry', e: f.id }); else parried(f);
@@ -2001,7 +2295,7 @@ function checkEnemyBlades() {
     const head = me.head.position, hip = me.pelvis.position;
     if (gapBetween(a, b, head, hip).gap < 0.19) {
       f.doneWith = f.swings;
-      hurtMe(LEVELS[rules.level].damage);
+      hurtMe(LEVELS[rules.level].damage * f.type.hurt);
     }
   }
 }
@@ -2024,10 +2318,134 @@ function goToStart() {
   myHands.left.fresh = myHands.right.fresh = true;
 }
 
+// ===== PLAYER CLASSES =====
+// Everyone picks their own class in the book. 1 is normal, 1.5 is half as much again.
+// gear = what you carry and where it sits: hipL, hipR or back
+const CLASSES = [
+  { name: 'Adventurer', health: 1, speed: 1, weapon: 1, spell: 1, charge: 1, fist: 1, kick: 1, gear: [], look: {},
+    about: ['No special gear.', 'Use anything you find', 'on the tables.'], perk: 'Good at a bit of everything' },
+  { name: 'Warrior', health: 1.35, speed: 1, weapon: 1.15, spell: 0.8, charge: 1, fist: 1, kick: 1.2, gear: [['sword', 'hipL'], ['shield', 'back']],
+    look: { plate: true, helm: 'plain', shirt: 0x7a2f2a, steel: 0xa9b2ba, trousers: 0x3a3632 }, about: ['A tough fighter with', 'a sword and shield.'], perk: 'Every block heals you' },
+  { name: 'Berserker', health: 1.1, speed: 1.15, weapon: 1.35, spell: 0.6, charge: 0.8, fist: 1.3, kick: 1.3, gear: [['axe', 'hipR']],
+    look: { bare: true, warpaint: 0x9c2a22, shirt: 0x5b3d26, trousers: 0x4a3a2a, beard: 1, skirt: 0.22, style: 'mohawk', big: 1.08 }, about: ['All attack, with a', 'heavy axe.'], perk: 'Hits harder when badly hurt' },
+  { name: 'Rogue', health: 0.8, speed: 1.35, weapon: 1, spell: 0.9, charge: 1, fist: 0.9, kick: 0.9, gear: [['dagger', 'hipL'], ['dagger', 'hipR']],
+    look: { hood: 0x2c3a33, mask: 0x23302a, shirt: 0x33463c, trousers: 0x262b28, shoes: 0x1f1c1a, trim: 0x8a6b3a }, about: ['Fast and sneaky, with', 'two throwing daggers.'], perk: 'Hits from behind do 2.5 times damage' },
+  { name: 'Mage', health: 0.75, speed: 1, weapon: 0.8, spell: 1.6, charge: 1.9, fist: 0.8, kick: 0.8, gear: [['staff', 'back']],
+    look: { hood: 0x2f3f7a, robe: true, skirt: 0.78, shirt: 0x3a4d94, trousers: 0x23284a, trim: 0xd8b455, sleeves: 0.54, bracers: false }, about: ['Strong spells that', 'charge up quickly.'], perk: 'Can cast through the staff' },
+  { name: 'Paladin', health: 1.5, speed: 0.88, weapon: 1.05, spell: 1, charge: 1, fist: 1, kick: 1.2, heal: 2, gear: [['mace', 'hipR'], ['shield', 'back']],
+    look: { plate: true, helm: 'crest', shirt: 0xe7dfcc, steel: 0xd9c08a, cape: 0xe7dfcc, trousers: 0x4a4540 }, about: ['Slow but very hard to', 'knock out. Has a mace.'], perk: 'Heals twice as much, twice as often' },
+  { name: 'Monk', health: 1, speed: 1.25, weapon: 0.8, spell: 1, charge: 1.2, fist: 7.5, kick: 3.2, gear: [],
+    look: { style: 'bald', shirt: 0xc9742c, trousers: 0x8a4a22, shoes: 0x5a3d28, trim: 0xf0d9a0, sleeves: 0.16, skirt: 0.42, stubble: false }, about: ['Needs no weapons.', 'Fists and feet hit', 'like hammers.'], perk: 'Can knock arrows away by hand' },
+];
+let myClass = 0;
+const mine = () => CLASSES[myClass];
+const lookOf = (n) => ({ ...PLAYER_LOOK, ...CLASSES[n].look });
+const myBodies = []; // finished outfits, so changing back is instant
+// How much damage your hits do right now
+function strength(w) {
+  const c = mine();
+  return (w ? c.weapon : c.fist) * (c.name === 'Berserker' ? 1 + (1 - myHealth / 100) * 0.7 : 1);
+}
+const fromBehind = (f, way) => CLASSES[myClass].name === 'Rogue' && !floppy(f) && -way.x * Math.sin(f.yaw) - way.z * Math.cos(f.yaw) > 0.45;
+
+// ----- Gear that you carry -----
+// Each of the four player numbers has a set of gear, kept far below the floor until it is needed
+const GEAR = ['sword', 'shield', 'axe', 'dagger', 'dagger', 'staff', 'mace'];
+const firstGear = objects.length;
+for (let who = 0; who < MAX_PLAYERS; who++) for (const kind of GEAR) {
+  const o = addWeapon(kind, 0, 0);
+  o.start.set(who, -10, 0);
+  o.gear = who;
+  o.lost = 0;
+}
+const parked = (o) => o.gear !== undefined && o.pos.y < -5;
+const holsters = {};
+for (const place of ['hipL', 'hipR', 'back']) holsters[place] = { holster: true, place, held: null, pos: V(), quat: Q(), side: 'right' };
+function myGear() {
+  const used = [];
+  return mine().gear.map(([kind, place]) => {
+    const i = GEAR.findIndex((k, n) => k === kind && !used.includes(n));
+    used.push(i);
+    return { o: objects[firstGear + (net.id % MAX_PLAYERS) * GEAR.length + i], h: holsters[place], kind };
+  });
+}
+function putAway(o, h) {
+  if (o.heldBy && o.heldBy !== h) o.heldBy.held = null;
+  o.stuck = null;
+  h.held = o;
+  Object.assign(o, { heldBy: h, holder: net.id, holdTime: 0, lost: 0 });
+  o.vel.set(0, 0, 0);
+  send({ t: 'take', id: o.id });
+  refreshButtons();
+}
+// Sends gear back below the floor
+function parkGear(o) {
+  if (o.holder !== null && o.holder !== net.id) return;
+  if (o.heldBy) { releaseStab(o.heldBy); o.heldBy.held = null; } else send({ t: 'take', id: o.id });
+  Object.assign(o, { heldBy: null, holder: null, stuck: null, grace: 0.6 });
+  o.pos.copy(o.start); o.vel.set(0, 0, 0);
+  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: [0, 0, 0] });
+}
+function parkAllMine() { for (const { o } of myGear()) if (!parked(o) || o.heldBy) parkGear(o); }
+function updateGear(dt) {
+  for (const { o, h } of myGear()) {
+    if (o.heldBy || o.holder !== null) { o.lost = 0; continue; }
+    // Dropped or thrown gear comes back to you
+    o.lost += dt;
+    if (parked(o) || o.lost > 2.8) { if (!parked(o)) burst(o.pos, 0xffe08a, 8, 1.2); putAway(o, h); }
+  }
+  const j = me.j, turn = me.torsoTurn, at = (x, y, z) => V(x, y, z).applyQuaternion(turn).add(j[J.hip]);
+  for (const h of Object.values(holsters)) {
+    const o = h.held;
+    if (!o || o.heldBy !== h) { h.held = null; continue; }
+    o.holdTime += dt;
+    const s = h.place === 'hipL' ? -1 : 1, spec = o.weapon;
+    if (h.place === 'back') {
+      if (spec.shield) { h.pos.copy(at(0, 0.26, 0.2)); h.quat.setFromUnitVectors(UP, V(0, 0, 1)).premultiply(turn); }
+      else { h.pos.copy(at(0.05, 0.3, 0.17)); h.quat.setFromAxisAngle(V(0, 0, 1), -0.5).premultiply(turn); }
+    } else {
+      // Handle up at the belt, blade pointing down and slightly back
+      const q = Q().setFromAxisAngle(V(1, 0, 0), -0.35).multiply(Q().setFromAxisAngle(V(0, 0, 1), Math.PI));
+      h.quat.copy(turn).multiply(q);
+      h.pos.copy(at(s * 0.205, 0.05, -0.03)).add(V(0, -spec.grip, 0).applyQuaternion(h.quat));
+    }
+    o.pos.copy(h.pos); o.mesh.quaternion.copy(h.quat); o.vel.set(0, 0, 0);
+  }
+}
+// On a phone or computer, puts your gear straight into your hands
+function drawGear() {
+  let drew = false;
+  myGear().forEach(({ o, kind }, i) => {
+    if (!o.heldBy?.holster) return;
+    const hand = kind === 'shield' || i ? myHands.left : myHands.right;
+    if (!hand.held) { take(hand, o); drew = true; }
+  });
+  refreshButtons();
+  return drew;
+}
+function chooseClass(n, quiet) {
+  if (!CLASSES[n]) return;
+  if (n !== myClass) {
+    parkAllMine();
+    myClass = n;
+    const old = me;
+    me = myBodies[n] ??= makeCharacter(lookOf(n));
+    old.root.visible = false;
+    me.root.visible = true;
+    me.feet.left.ready = me.feet.right.ready = false;
+    me.lastHip = null;
+  }
+  try { localStorage.setItem('ironyard-class', CLASSES[n].name); } catch {}
+  $('class').textContent = 'Class: ' + mine().name;
+  if (!quiet) { burst(V().copy(eyePos).add(V(0, -0.5, 0)), 0xffe08a, 30, 2); sound('heal'); }
+  updateGear(0);
+  if (!renderer.xr.isPresenting) drawGear();
+}
+
 // ===== SPELLS =====
 const SPELLS = [
   { name: 'Fire', color: 0xff8a2a, css: '#ff8a2a' }, { name: 'Gust', color: 0xd6f6ff, css: '#bfeaf7' }, { name: 'Lightning', color: 0xffee58, css: '#f2d83b' },
-  { name: 'Frost', color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', color: 0x5fe07a, css: '#5fd077' },
+  { name: 'Frost', color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', color: 0x5fe07a, css: '#5fd077' }, { name: 'Time stop', color: 0xffe08a, css: '#d9a62e' },
 ];
 let spell = 0, healRest = 0;
 function chooseSpell(n) {
@@ -2069,7 +2487,7 @@ function launch(kind, from, way, mine, end) {
   } else {
     sound('heal', from);
     for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2; addSpark(V(from.x + Math.sin(a) * 1.2, 0.1 + Math.random() * 0.4, from.z + Math.cos(a) * 1.2), V(0, 1.1 + Math.random(), 0), new THREE.Color(color), 0.9, 0); }
-    if (eyePos.distanceTo(V(from.x, eyePos.y, from.z)) < 3 && knockedOut <= 0) myHealth = Math.min(100, myHealth + 40);
+    if (eyePos.distanceTo(V(from.x, eyePos.y, from.z)) < 3 && knockedOut <= 0) myHealth = Math.min(100, myHealth + 40 * clamp(end.y - from.y, 1, 2));
   }
 }
 // Fighters in front of you, nearest first
@@ -2085,30 +2503,37 @@ function inFront(from, way, reach, width) {
 function cast(hand, from, way) {
   if (spell === 5) {
     if (healRest > 0) { buzz(hand, 0.2, 200); return; }
-    healRest = 8;
+    healRest = 8 / (mine().heal || 1);
+  }
+  if (spell === 6) { // stops everything except you and your friends
+    if (stopped > 0 || stopRest > 0) { buzz(hand, 0.2, 200); return; }
+    stopTime();
+    buzz(hand, 1, 200);
+    return;
   }
   let end = V().copy(from).addScaledVector(way, 7);
   if (spell === 2) {
     const first = inFront(from, way, 9, 0.93).find((x) => alive(x.f) && x.f.id) || inFront(from, way, 9, 0.93)[0];
     if (first) {
       end = V().copy(first.f.neck).add(V(0, -0.15, 0));
-      hurtFighter(first.f, { dir: way, power: 1.4, damage: 30, flags: SHOCK });
+      hurtFighter(first.f, { dir: way, power: 1.4, damage: 30 * mine().spell, flags: SHOCK });
       // Jumps to two more enemies close by
       let last = first.f;
       fighters.filter((f) => f !== first.f && f.id && alive(f) && f.pos.distanceTo(first.f.pos) < 3).slice(0, 2).forEach((f) => {
         const a = V().copy(last.neck), b = V().copy(f.neck);
         launch(2, a, way, true, b);
         send({ t: 'cast', k: 2, p: pack(a), v: pack(way), to: pack(b) });
-        hurtFighter(f, { dir: way, power: 1.2, damage: 18, flags: SHOCK });
+        hurtFighter(f, { dir: way, power: 1.2, damage: 18 * mine().spell, flags: SHOCK });
         last = f;
       });
     }
   }
+  if (spell === 5) end = V().copy(from).add(V(0, mine().heal || 1, 0)); // how strong the healing is
   launch(spell, from, way, true, end);
   send({ t: 'cast', k: spell, p: pack(from), v: pack(way), to: pack(end) });
   buzz(hand, 0.9, 120);
   if (spell === 1) {
-    for (const { f, to } of inFront(from, way, 4.5, 0.75)) hurtFighter(f, { dir: V(to.x, 0, to.z), power: 4, damage: 6, flags: KNOCK });
+    for (const { f, to } of inFront(from, way, 4.5, 0.75)) hurtFighter(f, { dir: V(to.x, 0, to.z), power: 4, damage: 6 * mine().spell, flags: KNOCK });
     send({ t: 'gust', p: pack(from), v: pack(way) });
     if (net.mode !== 'client') blowObjects(from, way);
   } else if (spell === 4) for (const { f, to } of inFront(from, way, 6, 0.86)) hurtFighter(f, { dir: to, power: 1, damage: 4, flags: LIFT });
@@ -2122,7 +2547,7 @@ function blowObjects(from, way) {
 function updateBolts(dt) {
   healRest -= dt;
   for (const f of bolts) {
-    if (f.life <= 0) continue;
+    if (f.life <= 0 || dt <= 0) continue;
     f.life -= dt;
     const p = f.mesh.position, before = V().copy(p), color = SPELLS[f.kind].color;
     p.addScaledVector(f.vel, dt);
@@ -2140,11 +2565,11 @@ function updateBolts(dt) {
     sound(f.kind ? 'ice' : 'fire', p);
     if (!f.mine) continue;
     const way = V().copy(f.vel).normalize();
-    if (f.kind === 3) { if (direct) hurtFighter(direct.e, { dir: way, power: 0.7, zone: direct.hit.zone, damage: 14, flags: FREEZE }); continue; }
+    if (f.kind === 3) { if (direct) hurtFighter(direct.e, { dir: way, power: 0.7, zone: direct.hit.zone, damage: 14 * mine().spell, flags: FREEZE }); continue; }
     for (const e of fighters) {
       if (e.state === 'off') continue;
       const to = V(e.pos.x - p.x, 0, e.pos.z - p.z), d = to.length(), hit = direct?.e === e;
-      if (d < 1.1 || hit) hurtFighter(e, { dir: d > 0.25 && !hit ? to : way, power: hit ? 3 : 2, damage: hit ? 38 : 18, flags: hit ? KNOCK : 0 });
+      if (d < 1.1 || hit) hurtFighter(e, { dir: d > 0.25 && !hit ? to : way, power: hit ? 3 : 2, damage: (hit ? 38 : 18) * mine().spell, flags: hit ? KNOCK : 0 });
     }
   }
 }
@@ -2195,34 +2620,148 @@ function closeWheel() {
   chooseSpell(wheelPick >= 0 ? wheelPick : spell + 1); // a quick tap goes to the next spell
 }
 
+// ===== KINDS OF ENEMY =====
+// style decides how they fight. poise is how hard a hit must be to interrupt them.
+// reach is how close they get, and hurt changes how much damage they do.
+const TYPES = [
+  { name: 'Raider', kind: 'sword', health: 80, speed: 1.5, style: 'melee', reach: 1.15, hurt: 1, windup: 1, poise: 1.1,
+    look: { skin: 0xd6a582, hair: 0x3f2c1f, shirt: 0x7a2f2a, trousers: 0x46392f, shoes: 0x33261d, plate: true, helm: 'crest', stubble: true, gloves: 0x3b2a20, eyes: 0x5c7388 } },
+  { name: 'Archer', kind: 'bow', health: 55, speed: 1.7, style: 'archer', reach: 7, hurt: 0.9, windup: 1.7, poise: 0.6,
+    look: { skin: 0xe3b596, hair: 0x6e3b1e, shirt: 0x3f5a38, trousers: 0x54452f, shoes: 0x4a3322, trim: 0x9a8450, female: true, style: 'long', quiver: true, gloves: 0x4a3322, eyes: 0x4f7a4a, skirt: 0.24 } },
+  { name: 'Knight', kind: 'mace', health: 110, speed: 1.15, style: 'shield', reach: 1.1, hurt: 1.1, windup: 1.15, poise: 1.8,
+    look: { skin: 0x8b5b3f, hair: 0x1d1613, shirt: 0x2e4a78, trousers: 0x33363c, shoes: 0x3c4046, plate: true, helm: 'plain', beard: 0.6, steel: 0xb4bcc4, gloves: 0x6d747c, eyes: 0x3f2a1c, big: 1.06 } },
+  { name: 'Rogue', kind: 'dagger', health: 50, speed: 2.5, style: 'rogue', reach: 0.92, hurt: 0.75, windup: 0.6, poise: 0.7,
+    look: { skin: 0xc58f6b, hair: 0x18120f, shirt: 0x34303d, trousers: 0x25232b, shoes: 0x1c1a20, trim: 0x5b2f6b, hood: 0x2d2937, mask: 0x4a2c58, gloves: 0x1f1c24, eyes: 0x8a6a2c, sleeves: 0.52, skirt: 0.17, big: 0.95 } },
+  { name: 'Mage', kind: 'staff', health: 60, speed: 1.1, style: 'mage', reach: 8, hurt: 1.2, windup: 1.6, poise: 0.6,
+    look: { skin: 0xe9c5aa, hair: 0xd8d6cf, shirt: 0x47317a, trousers: 0x2b2140, shoes: 0x2f2433, trim: 0xd8b455, robe: true, skirt: 0.8, style: 'long', beard: 1.7, eyes: 0x6a4fc0, sleeves: 0.54, strap: false, bracers: false, nose: 1.15, jaw: 0.6 } },
+  { name: 'Berserker', kind: 'axe', health: 120, speed: 2.3, style: 'berserk', reach: 1.1, hurt: 1, windup: 0.75, poise: 2.6,
+    look: { skin: 0xd49a78, hair: 0x9a4a1e, shirt: 0x6b4a2c, trousers: 0x5b4630, shoes: 0x4a3826, bare: true, beard: 1.2, style: 'mohawk', warpaint: 0x2b5f8f, eyes: 0x5b8296, big: 1.13, skirt: 0.22, jaw: 1.6 } },
+  { name: 'Brute', kind: 'mace', health: 160, speed: 1.0, style: 'melee', reach: 1.2, hurt: 1.35, windup: 1.35, poise: 2.4,
+    look: { skin: 0xb07f60, hair: 0x2a201b, shirt: 0x4a3a34, trousers: 0x2f2b2a, shoes: 0x241f1d, plate: true, helm: 'horns', beard: 1, steel: 0x5d646e, gloves: 0x2b2522, big: 1.2, jaw: 1.7, nose: 1.2 } },
+  { name: 'Warlord', kind: 'greatsword', health: 340, speed: 1.25, style: 'melee', reach: 1.5, hurt: 1.8, windup: 1.35, poise: 3.4,
+    look: { skin: 0x9c6b4c, hair: 0x4a4744, shirt: 0x6e1f22, trousers: 0x2a2224, shoes: 0x2a2224, plate: true, helm: 'crown', beard: 1.2, steel: 0xc29a45, cape: 0x7a1b20, gloves: 0x2a2224, big: 1.2, jaw: 1.4, eyes: 0x8a3b1c } },
+];
+const kits = TYPES.map(() => []); // finished bodies that nobody is using
+function makeKit(n) {
+  const { kind, look, style } = TYPES[n], body = makeCharacter(look, true), kit = { body, shield: null };
+  kit.weapon = weaponModel(kind);
+  body.root.add(kit.weapon);
+  kit.grip = gripFor(WEAPONS[kind], kind === 'bow' ? 'left' : 'right');
+  if (style === 'shield') { kit.shield = weaponModel('shield'); body.root.add(kit.shield); kit.shieldGrip = gripFor(WEAPONS.shield, 'left'); }
+  body.root.visible = false;
+  return kit;
+}
+function setType(f, n) {
+  if (f.typeId === n) return;
+  if (f.typeId >= 0) { f.body.root.visible = false; kits[f.typeId].push({ body: f.body, weapon: f.weapon, grip: f.grip, shield: f.shield, shieldGrip: f.shieldGrip }); }
+  const kit = kits[n].pop() || makeKit(n), t = TYPES[n];
+  Object.assign(f, kit, { typeId: n, type: t, kind: t.kind, spec: WEAPONS[t.kind], maxHealth: t.health, speed: t.speed });
+}
+// Which kinds turn up in each wave, when the book is set to mixed
+function pickType(i) {
+  if (rules.type >= 0) return rules.type;
+  if (!rules.sandbox && wave % 4 === 0 && i === 0) return 7; // a Warlord leads every fourth wave
+  const pool = rules.sandbox ? [0, 1, 2, 3, 4, 5, 6] : wave < 2 ? [0, 0, 1] : wave < 3 ? [0, 1, 3, 2] : wave < 5 ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6, 6];
+  return i < 3 && rules.sandbox ? pool[(Math.floor(performance.now() / 700) + i * 2) % pool.length] : pool[Math.floor(Math.random() * pool.length)];
+}
+
+// ----- Arrows and magic that enemies shoot -----
+const arrowModel = new THREE.Group();
+part(new THREE.CylinderGeometry(0.005, 0.005, 0.62, 6), paint(0xc9a26a), arrowModel).rotation.x = Math.PI / 2;
+part(loft([[0, 0.013, 0.005], [0.045, 0.001, 0.001]], 8), paint(0xb9c0c6), arrowModel).position.set(0, 0, -0.31);
+arrowModel.children[1].rotation.x = -Math.PI / 2;
+for (let i = 0; i < 3; i++) { const f = part(new THREE.BoxGeometry(0.003, 0.035, 0.09), paint(0xe8e2d2), arrowModel); f.rotation.z = i * Math.PI * 2 / 3; f.position.set(-Math.sin(i * Math.PI * 2 / 3) * 0.018, Math.cos(i * Math.PI * 2 / 3) * 0.018, 0.25); }
+const arrowGeometry = bake(arrowModel).geometry;
+const shots = Array.from({ length: 16 }, () => ({ arrow: part(arrowGeometry, bakedPaint), orb: part(new THREE.SphereGeometry(0.085, 14, 10), new THREE.MeshBasicMaterial({ color: 0xc06bff })), pos: V(), vel: V(), life: 0, kind: 0, hurt: 1, trail: 0 }));
+for (const s of shots) s.arrow.visible = s.orb.visible = false;
+function shoot(kind, from, way, hurt) {
+  const s = shots.find((x) => x.life <= 0);
+  if (!s) return;
+  s.pos.copy(from); s.vel.copy(way).multiplyScalar(kind ? 6 : 14);
+  Object.assign(s, { life: 4, kind, hurt, trail: 0 });
+  s.arrow.visible = !kind; s.orb.visible = !!kind;
+  sound(kind ? 'fire' : 'bow', from);
+}
+function updateShots(dt) {
+  for (const s of shots) {
+    if (s.life <= 0) continue;
+    const before = V().copy(s.pos);
+    if (dt > 0) {
+      s.life -= dt;
+      if (!s.kind) s.vel.y -= 1.6 * dt;
+      s.pos.addScaledVector(s.vel, dt);
+      s.trail += dt;
+      if (s.kind && s.trail > 0.03) { s.trail = 0; burst(s.pos, 0xc06bff, 1, 0.5); }
+    }
+    s.arrow.position.copy(s.pos); s.orb.position.copy(s.pos);
+    s.arrow.quaternion.setFromUnitVectors(V(0, 0, -1), V().copy(s.vel).normalize());
+    let end = s.life <= 0 || s.pos.y < 0.03 || Math.abs(s.pos.x) > ARENA || Math.abs(s.pos.z) > ARENA;
+    for (const t of tables) if (Math.abs(s.pos.x - t.x) < t.hx && Math.abs(s.pos.z - t.z) < t.hz && s.pos.y < t.height) end = true;
+    // You can knock them out of the air, or be hit by them. While time is stopped they just hang there
+    for (const side of SIDES) {
+      const o = myHands[side].held;
+      if (!o && !end && mine().name === 'Monk' && gapBetween(before, s.pos, myHands[side].pos, myHands[side].pos).gap < 0.15) { end = true; burst(s.pos, 0xffe08a, 14, 3); sound('kick', s.pos); buzz(myHands[side], 0.9, 90); }
+      if (!o || myHands[side].arriving || end) continue;
+      const at = (y) => V(0, y, 0).applyQuaternion(o.mesh.quaternion).add(o.pos);
+      const gap = o.weapon?.blade ? gapBetween(before, s.pos, at(o.weapon.grip), at(o.weapon.blade[1])).gap : gapBetween(before, s.pos, o.pos, o.pos).gap;
+      if (gap < (o.weapon?.shield || 0.1)) { end = true; burst(s.pos, 0xffd27a, 14, 3); sound('clang', s.pos); buzz(myHands[side], 0.9, 90); }
+    }
+    if (!end && dt > 0 && knockedOut <= 0 && gapBetween(before, s.pos, me.head.position, me.pelvis.position).gap < (s.kind ? 0.24 : 0.17)) { end = true; hurtMe(LEVELS[rules.level].damage * s.hurt); }
+    for (const p of friends.values()) if (!end && p.now && p.health > 0 && gapBetween(before, s.pos, p.body.j[J.head], p.body.j[J.hip]).gap < 0.2) end = true;
+    if (!end) continue;
+    burst(s.pos, s.kind ? 0xc06bff : 0xd8c49a, s.kind ? 20 : 6, s.kind ? 3 : 1.5);
+    s.life = 0;
+    s.arrow.visible = s.orb.visible = false;
+  }
+}
+
+// ===== TIME STOP =====
+const STOP_TIME = 6, STOP_REST = 18;
+let stopped = 0, stopRest = 0, ripple = 0;
+const rippleMesh = part(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0, side: THREE.BackSide, depthWrite: false, fog: false }));
+rippleMesh.visible = false;
+function stopTime(at) { // the host decides, so it is the same for everyone
+  if (net.mode === 'client') { send({ t: 'stop' }); return; }
+  if (stopped > 0 || stopRest > 0) return;
+  stopped = STOP_TIME;
+  stopRest = STOP_TIME + STOP_REST;
+}
+let wasStopped = false;
+function updateTimeStop(dt) {
+  stopped = Math.max(0, stopped - dt);
+  stopRest = Math.max(0, stopRest - dt);
+  const now = stopped > 0;
+  if (now !== wasStopped) {
+    wasStopped = now;
+    ripple = 1;
+    rippleMesh.position.copy(eyePos);
+    sound(now ? 'stop' : 'start');
+    for (const side of SIDES) buzz(myHands[side], 0.8, now ? 250 : 120);
+    paintSky();
+    // Everything that was hit while time was stopped feels it now, all at once
+    if (!now && net.mode !== 'client') for (const f of fighters) { const hits = f.waiting; f.waiting = []; for (const h of hits) applyHit(f, h); }
+  }
+  ripple = Math.max(0, ripple - dt * 1.7);
+  rippleMesh.visible = ripple > 0;
+  rippleMesh.scale.setScalar(0.3 + (now ? 1 - ripple : ripple) * 13);
+  rippleMesh.material.opacity = ripple * 0.35;
+}
+
 // ===== FIGHTERS: the training partner (number 0) and the enemies =====
 const ZONES = ['body', 'head', 'armL', 'armR', 'legL', 'legR'];
 // What a hit can do, added together: knock over, freeze, lift into the air, shock, sharp blade
 const KNOCK = 1, FREEZE = 2, LIFT = 4, SHOCK = 8, SHARP = 16;
-function makeFighter(id, look, kind, health, speed) {
-  const f = { id, body: makeCharacter(look, true), kind, spec: kind ? WEAPONS[kind] : null, brute: look.armour === 2, maxHealth: health, health, speed,
+function makeFighter(id, type) {
+  const f = { id, typeId: -1, type: { name: 'Partner', style: 'melee', reach: 1, hurt: 0, windup: 1, poise: 1.1 }, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
-    neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: !!kind,
-    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, limbs: [0, 0, 0, 0, 0, 0], net: null };
-  if (kind) {
-    f.weapon = weaponModel(kind);
-    f.body.root.add(f.weapon);
-    f.grip = gripFor(f.spec, 'right');
-  }
+    neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, draw: 0,
+    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [] };
+  if (type < 0) f.body = makeCharacter(PERSON_LOOK, true); else setType(f, type);
   return f;
 }
 const PARTNER_SPOT = V(2.2, 0, -2.8);
-const fighters = [
-  makeFighter(0, PERSON_LOOK, null, 1, 0),
-  makeFighter(1, RAIDER_LOOK, 'sword', 80, 1.5),
-  makeFighter(2, { ...RAIDER_LOOK, shirt: 0x35563f, skin: 0x9a6a4a }, 'axe', 85, 1.4),
-  makeFighter(3, BRUTE_LOOK, 'mace', 150, 1.05),
-  makeFighter(4, { ...RAIDER_LOOK, shirt: 0x354a6e }, 'sword', 80, 1.7),
-  makeFighter(5, { ...BRUTE_LOOK, shirt: 0x5a2622 }, 'axe', 160, 1.0),
-  makeFighter(6, { ...RAIDER_LOOK, shirt: 0x6b5a2e, skin: 0xe0b08e }, 'dagger', 65, 1.95),
-  makeFighter(7, { ...RAIDER_LOOK, shirt: 0x553a63, skin: 0x7c5239 }, 'mace', 90, 1.4),
-  makeFighter(8, { ...BRUTE_LOOK, shirt: 0x2f3f39, skin: 0x8a5d42 }, 'sword', 145, 1.15),
-];
+// The training partner, then one of each kind of enemy
+const fighters = [makeFighter(0, -1), ...TYPES.map((_, i) => makeFighter(i + 1, i))];
 const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down'];
 const enter = (f, state) => { f.state = state; f.t = 0; };
 const alive = (f) => f.state !== 'off' && f.state !== 'down';
@@ -2238,6 +2777,8 @@ function placeFighter(f, x, z, yaw, state) {
   f.holds = [];
   f.limbs.fill(0);
   f.armed = !!f.kind;
+  f.guard = f.shield ? 60 : 0;
+  f.combo = 0; f.waiting = [];
   f.body.cut = 0; f.body.blend = 0;
   f.body.feet.left.ready = f.body.feet.right.ready = false;
   f.body.lastHip = null;
@@ -2249,12 +2790,21 @@ function placePartner() {
 }
 
 let wave = 0, waveOn = false, nextWave = 0;
+// Two fighters trade bodies, which is quicker than building a new one
+function setTypeSwap(a, b) {
+  const parts = ['typeId', 'type', 'kind', 'spec', 'maxHealth', 'speed', 'body', 'weapon', 'grip', 'shield', 'shieldGrip'];
+  for (const p of parts) [a[p], b[p]] = [b[p], a[p]];
+}
 function spawnEnemies(count) {
-  const order = wave < 3 && !rules.sandbox ? [1, 2, 4, 6, 7, 3, 5, 8] : [3, 1, 6, 2, 5, 4, 7, 8];
   // Use enemies that are not here yet, then ones that are already beaten
-  const ready = [...order.filter((id) => fighters[id].state === 'off'), ...order.filter((id) => fighters[id].state === 'down')].slice(0, count);
+  const all = fighters.filter((f) => f.id), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down')].slice(0, count).map((f) => f.id);
   ready.forEach((id, i) => {
-    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], along = Math.floor(i / map.gates.length) * 0.9;
+    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i), along = Math.floor(i / map.gates.length) * 0.9;
+    if (f.typeId !== type) {
+      // Swap with someone who already is that kind, if they are free
+      const same = ready.slice(i + 1).map((n) => fighters[n]).find((o) => o.typeId === type);
+      if (same && kits[type].length === 0) { const old = f.typeId; setTypeSwap(f, same); if (old === same.typeId) { /* swapped */ } } else setType(f, type);
+    }
     placeFighter(f, x * 0.93 + (Math.abs(x) === ARENA ? 0 : along), z * 0.93 + (Math.abs(x) === ARENA ? along : 0), Math.atan2(x, z), 'walk');
     f.wait = 0.5 + i * 0.5;
   });
@@ -2311,8 +2861,19 @@ function hurtFighter(f, hit) {
   if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(hit.dir), w: r3(hit.power), z: hit.zone ?? 0, s: r3(hit.twist ?? 0), m: r3(hit.damage), f: hit.flags ?? 0 });
   else applyHit(f, hit);
 }
-function applyHit(f, { dir, power, zone = 0, twist = 0, damage, flags = 0 }) {
+function applyHit(f, hit) {
+  let { dir, power, zone = 0, twist = 0, damage, flags = 0 } = hit;
   if (f.state === 'off') return;
+  if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
+  // A shield stops hits from the front, but not kicks, legs or anything from behind
+  if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT)) && ['walk', 'windup', 'recover'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
+    f.guard -= damage;
+    const at = V(0, 0, -0.35).applyQuaternion(yawTurn(f.yaw)).add(f.neck).add(V(0, -0.2, 0));
+    effect('block', at);
+    f.vel.addScaledVector(V(dir.x, 0, dir.z).normalize(), 0.5);
+    if (f.guard <= 0) { dropShield(f, dir); enter(f, 'stunned'); f.wait = 0.9; f.stagger = 0.8; }
+    return;
+  }
   const p = clamp(power, 0.6, 5) * STUMBLE;
   const push = V(dir.x, 0, dir.z);
   if (push.lengthSq() < 0.001) push.set(0, 0, -1);
@@ -2359,7 +2920,18 @@ function applyHit(f, { dir, power, zone = 0, twist = 0, damage, flags = 0 }) {
   else if (floppy(f) || f.state === 'held') return;
   else if (flags & FREEZE) enter(f, 'frozen');
   else if (flags & SHOCK) { enter(f, 'stunned'); f.wait = 1.3; f.stagger = 1.2; }
-  else if (p > 1.1 || f.state === 'windup') { enter(f, 'stunned'); f.wait = 0.4; }
+  else if (p > f.type.poise || (f.state === 'windup' && f.type.poise < 2)) { enter(f, 'stunned'); f.wait = 0.4; }
+}
+function dropShield(f, push = V()) {
+  if (!f.shield?.visible) { f.guard = 0; return; }
+  f.guard = 0;
+  f.shield.visible = false;
+  dropPiece(new THREE.Mesh(f.shield.geometry, bakedPaint), V().copy(f.shield.position), Q().copy(f.shield.quaternion), V().copy(push).multiplyScalar(1.5).add(V(0, 1.5, 0)), 0.05);
+}
+// Something everyone in the room should see and hear
+function effect(kind, at) {
+  if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
+  if (net.mode === 'host') tellAll({ t: 'fx', k: kind, p: pack(at) });
 }
 function parried(f) {
   if (!['windup', 'swing', 'recover', 'walk'].includes(f.state)) return;
@@ -2376,13 +2948,13 @@ function think(f, dt) {
     if (d < distance) { goal = p; distance = d; }
   }
   const calm = !rules.fight;
-  const slow = (f.brute ? 1.35 : 1) * LEVELS[rules.level].slow;
+  const slow = f.type.windup * LEVELS[rules.level].slow, style = f.type.style, far = style === 'archer' || style === 'mage';
   if (goal && f.state !== 'stunned') {
     const want = Math.atan2(f.pos.x - goal.x, f.pos.z - goal.z), diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
     f.yaw += diff * (1 - Math.exp(-(f.state === 'swing' ? 1 : 6) * dt));
   }
   const step = V(), ahead = (speed) => step.set(0, 0, -speed).applyQuaternion(yawTurn(f.yaw));
-  const reach = f.kind === 'dagger' ? 0.95 : 1.15;
+  const reach = f.type.reach;
   if (!f.armed) {
     // Lost their weapon: backs away, and gives up after a while
     f.health -= 9 * dt;
@@ -2394,14 +2966,46 @@ function think(f, dt) {
     f.wait -= dt;
     if (goal && calm) { if (distance > 2.6) ahead(f.speed * 0.6); }
     else if (goal && distance > reach) ahead(f.speed);
-    else if (goal && distance < 0.75) ahead(-0.8);
-    const busy = fighters.filter((o) => o.state === 'windup' || o.state === 'swing').length;
-    if (goal && !calm && distance < reach + 0.2 && f.wait <= 0 && busy < 2) { f.swings++; enter(f, 'windup'); }
-  } else if (f.state === 'windup' && f.t > 0.6 * slow) enter(f, 'swing');
+    else if (goal && style === 'mage' && distance < 2.2 && f.t > 1.5) {
+      // Mages vanish when you get close, and appear somewhere else
+      effect('blink', V().copy(f.neck));
+      for (let i = 0; i < 12; i++) {
+        const a = Math.random() * Math.PI * 2, x = goal.x + Math.sin(a) * 5, z = goal.z + Math.cos(a) * 5;
+        if (Math.abs(x) < ARENA - 0.8 && Math.abs(z) < ARENA - 0.8 && !tables.some((t) => Math.abs(x - t.x) < t.hx + 0.4 && Math.abs(z - t.z) < t.hz + 0.4)) { f.pos.set(x, 0, z); break; }
+      }
+      f.body.feet.left.ready = f.body.feet.right.ready = false;
+      f.body.lastHip = null;
+      effect('blink', V(f.pos.x, 1.3, f.pos.z));
+      enter(f, 'walk'); f.wait = 0.7;
+    } else if (goal && style === 'archer' && distance < 3.4) ahead(-f.speed * 0.8);
+    else if (goal && !far && distance < 0.8) ahead(-1.1);
+    const busy = fighters.filter((o) => (o.state === 'windup' || o.state === 'swing') && !['archer', 'mage'].includes(o.type.style)).length;
+    if (goal && !calm && distance < reach + 0.2 && f.wait <= 0 && (far || busy < 2)) { f.swings++; enter(f, 'windup'); }
+  } else if (f.state === 'windup' && f.t > 0.6 * slow * (f.combo ? 0.55 : 1)) {
+    if (far) {
+      if (goal) {
+        // Aim at the chest, a bit high for arrows because they drop
+        const from = style === 'mage' ? V(0, WEAPONS.staff.blade[1], 0).applyQuaternion(f.weapon.quaternion).add(f.weapon.position) : V().copy(f.weapon.position);
+        const way = V(goal.x, goal.y - 0.3 + (style === 'mage' ? 0 : distance * 0.02), goal.z).sub(from).normalize();
+        const miss = [0.05, 0.028, 0.012][rules.level];
+        way.add(V((Math.random() - 0.5) * miss, (Math.random() - 0.5) * miss, (Math.random() - 0.5) * miss)).normalize();
+        const kind = style === 'mage' ? 1 : 0;
+        shoot(kind, from, way, f.type.hurt);
+        if (net.mode === 'host') tellAll({ t: 'shot', k: kind, p: pack(from), v: pack(way), h: f.type.hurt });
+      }
+      enter(f, 'recover');
+    } else enter(f, 'swing');
+  }
   else if (f.state === 'swing') {
-    ahead(0.5);
-    if (f.t > 0.34) enter(f, 'recover');
-  } else if (f.state === 'recover' && f.t > 0.5 * slow) { enter(f, 'walk'); f.wait = (0.4 + Math.random() * 1.1) * slow; }
+    if (distance > 0.85) ahead(style === 'berserk' && distance > 1.05 ? 1.4 : 0.5);
+    if (f.t > 0.34) {
+      // Berserkers keep swinging
+      if (style === 'berserk' && f.combo < 2) { f.combo++; f.swings++; enter(f, 'windup'); } else { f.combo = 0; enter(f, 'recover'); }
+    }
+  } else if (f.state === 'recover') {
+    if (style === 'rogue' && f.t < 0.35) ahead(-3.4); // hit, then jump back
+    if (f.t > 0.5 * slow) { enter(f, 'walk'); f.wait = (far ? 0.9 : 0.4 + Math.random() * 1.1) * LEVELS[rules.level].slow + (far ? Math.random() : 0); }
+  }
   else if (f.state === 'stunned' && f.t > f.wait) { enter(f, 'walk'); f.wait = 0.3 + Math.random() * 0.6; }
 
   const before = V().copy(f.pos);
@@ -2425,8 +3029,13 @@ const GUARD = [0.22, -0.32, -0.36, -0.25, 1, -0.45], RAISED = [0.36, 0.2, -0.05,
 const MIDDLE = [0.1, -0.05, -0.6, -0.05, 0.35, -1], ENDING = [-0.25, -0.45, -0.5, -0.75, -0.45, -0.7];
 const LOWERED = [0.3, -0.5, -0.2, 0.1, -0.5, -1];
 const blendPose = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+// Archers hold the bow out in front, and mages raise the staff
+const BOW_REST = [-0.24, -0.45, -0.28, -0.35, 1, -0.5], BOW_AIM = [-0.07, -0.02, -0.52, 0.12, 1, 0.02], STAFF_REST = [0.27, -0.3, -0.25, 0.05, 1, -0.12], STAFF_UP = [0.24, 0.12, -0.32, 0, 1, -0.28], STAFF_CAST = [0.12, -0.08, -0.52, 0, 0.6, -1];
+const SHIELD_UP = V(-0.12, -0.2, -0.4);
 function swingPose(f) {
   const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+  if (f.type.style === 'archer') return blendPose(BOW_REST, BOW_AIM, f.state === 'windup' ? smooth(f.t / 0.35) : f.state === 'recover' ? 1 - smooth((f.t - 0.3) / 0.4) : 0);
+  if (f.type.style === 'mage') return f.state === 'windup' ? blendPose(STAFF_REST, STAFF_UP, smooth(f.t / 0.5)) : f.state === 'recover' ? blendPose(STAFF_CAST, STAFF_REST, smooth((f.t - 0.15) / 0.5)) : STAFF_REST;
   if (f.state === 'windup') return blendPose(GUARD, RAISED, smooth(f.t / 0.4));
   if (f.state === 'swing') return f.t < 0.15 ? blendPose(RAISED, MIDDLE, f.t / 0.15) : blendPose(MIDDLE, ENDING, clamp((f.t - 0.15) / 0.15, 0, 1));
   if (f.state === 'recover') return blendPose(ENDING, GUARD, smooth(f.t / 0.5));
@@ -2435,11 +3044,13 @@ function swingPose(f) {
 
 function updateFighter(f, dt) {
   f.body.root.visible = f.state !== 'off';
-  if (f.state === 'off') return;
+  if (f.state === 'off' || stopped > 0) return; // nothing moves while time is stopped
   f.t += dt;
   const boss = net.mode !== 'client';
   f.body.blink = Math.max(0, f.body.blink - dt);
   if (f.weapon) f.weapon.visible = f.armed && f.state !== 'down';
+  if (f.shield) f.shield.visible = f.guard > 0;
+  const main = f.kind === 'bow' ? 'left' : 'right';
   f.body.skin.material.color.set(f.state === 'frozen' ? 0x8fd4ff : 0xffffff);
 
   if (floppy(f)) {
@@ -2466,12 +3077,17 @@ function updateFighter(f, dt) {
       const c = f.state === 'down' ? 0.3 : 0.9;
       for (const side of SIDES) curlFingers(f.body.arms[side].hand, [c, c, f.weapon ? c : 0.2, c, c], dt);
       if (f.weapon?.visible) {
-        const hand = f.body.arms.right.hand;
+        const hand = f.body.arms[main].hand;
         f.weapon.quaternion.copy(hand.quaternion).multiply(f.grip.turn);
         f.weapon.position.copy(f.grip.offset).applyQuaternion(hand.quaternion).add(hand.position);
       }
-      for (const eye of f.body.eyes) eye.scale.set(1, f.state === 'down' ? 0.15 : 0.82, 1);
-      f.body.mouth.scale.set(1.1, 0.8, 0.5);
+      if (f.shield?.visible) {
+        const hand = f.body.arms.left.hand;
+        f.shield.quaternion.copy(hand.quaternion).multiply(f.shieldGrip.turn);
+        f.shield.position.copy(f.shieldGrip.offset).applyQuaternion(hand.quaternion).add(hand.position);
+      }
+      blinkEyes(f.body, f.state === 'down');
+      f.body.mouth.scale.set(1.1, 0.5, 0.5);
       return;
     }
   }
@@ -2525,18 +3141,30 @@ function updateFighter(f, dt) {
   f.neck.copy(hip).addScaledVector(V(lean.x, 1, lean.z).normalize(), SPINE + breathe);
   const tip = V(lean.x * 0.7 + f.headTip.x, 1, lean.z * 0.7 + f.headTip.z).normalize();
   const headQuat = Q().setFromUnitVectors(UP, tip).multiply(turn);
-  f.headPos.copy(f.neck).addScaledVector(tip, 0.18);
+  f.headPos.copy(f.neck).addScaledVector(tip, 0.155);
 
   const hands = {};
   for (const side of SIDES) {
-    const s = sign[side], ready = f.armed && rules.fight && side === 'left';
+    const s = sign[side], ready = f.armed && rules.fight && side === 'left' && f.type.style !== 'mage';
     const swing = Math.sin(f.time * 13 + s) * 0.1 * wobble;
     const rest = ready ? V(-0.2, -0.36, -0.32) : V(s * 0.27, -0.6 + breathe, -0.03);
     const pos = rest.lerp(V(s * 0.55, -0.12 + swing, -0.24 + swing), wobble).applyQuaternion(turn).add(f.neck);
     const hang = yawTurn(-s * Math.PI / 2).multiply(Q().setFromAxisAngle(V(1, 0, 0), -Math.PI / 2 * (1 - wobble * 0.8)));
     if (ready) hang.copy(tilt({ side }));
     let quat = Q().copy(turn).multiply(hang.slerp(Q(), wobble * 0.7));
-    if (f.armed && side === 'right') {
+    if (f.shield && f.guard > 0 && side === 'left') {
+      pos.lerpVectors(pos, V().copy(SHIELD_UP).applyQuaternion(turn).add(f.neck), 1 - wobble * 0.6);
+      quat = Q().copy(turn);
+      f.shield.quaternion.copy(quat).multiply(f.shieldGrip.turn);
+      f.shield.position.copy(f.shieldGrip.offset).applyQuaternion(quat).add(pos);
+    }
+    if (f.kind === 'bow' && f.armed && side === 'right' && f.state === 'windup') {
+      // Pull the string back to the cheek
+      const k = ease(0.25, 0.9, f.t);
+      pos.lerpVectors(pos, V(0.02 + 0.07 * k, -0.01 + 0.04 * k, -0.42 + 0.34 * k).applyQuaternion(turn).add(f.neck), ease(0, 0.25, f.t));
+      quat = Q().copy(turn).multiply(tilt({ side }));
+    }
+    if (f.armed && side === main) {
       const p = swingPose(f);
       const weaponQuat = Q().setFromUnitVectors(UP, V(p[3], p[4], p[5]).normalize().applyQuaternion(turn)).multiply(turn);
       quat = Q().copy(weaponQuat).multiply(Q().copy(f.grip.turn).invert());
@@ -2546,13 +3174,13 @@ function updateFighter(f, dt) {
       f.spec.blade.forEach((y, i) => f.blade[i].set(0, y, 0).applyQuaternion(weaponQuat).add(f.weapon.position));
     }
     hands[side] = { pos, quat };
-    const c = f.armed ? 0.9 : 0.2;
+    const c = f.armed && (side === main || f.type.style !== 'archer' || f.state === 'windup') ? 0.9 : 0.2;
     curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt);
   }
   poseCharacter(f.body, { hip, neck: f.neck, yaw, headPos: f.headPos, headQuat, hands }, dt);
   if (f.time % 3.7 < 0.12) f.body.blink = Math.max(f.body.blink, 0.03);
-  for (const eye of f.body.eyes) eye.scale.set(1, f.body.blink > 0 ? 0.15 : 0.82, 1);
-  f.body.mouth.scale.set(1.3 - wobble * 0.4, 0.12 + wobble * 1.1, 0.5);
+  blinkEyes(f.body, f.body.blink > 0);
+  f.body.mouth.scale.set(1.2, wobble * 0.75, 0.6);
 }
 
 // Did something moving from a to b touch them? Returns the closest part, or null.
@@ -2581,7 +3209,7 @@ function twistSide(hit, direction) {
 }
 function objectsHitFighters(dt) {
   for (const o of objects) {
-    if (o.heldBy || o.stuck || o.vel.lengthSq() < 0.05) continue;
+    if (o.heldBy || o.stuck || parked(o) || o.vel.lengthSq() < 0.05) continue;
     const sharp = o.weapon?.sharp;
     const r = Math.min(0.06, o.half.x, o.half.y, o.half.z) + (o.weapon ? 0.05 : o.round ? o.half.x - 0.055 : 0.03);
     for (const f of fighters) {
@@ -2594,7 +3222,7 @@ function objectsHitFighters(dt) {
       const into = -out.dot(o.vel), speed = o.vel.length();
       if (into > 1.5) {
         const direction = V().copy(o.vel).normalize();
-        applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2), flags: (sharp && speed > 5 ? SHARP : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
+        applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), flags: (sharp && speed > 5 ? SHARP : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
         if (sharp && f.id) { spray(hit.point, out, 8); sound('slice', hit.point); } else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
         // Sharp weapons thrown hard enough stick in
         if (sharp && speed > 5 && f.id && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
@@ -2634,10 +3262,10 @@ function movePlayer(x, y, dt) {
   forward.normalize();
   right.crossVectors(forward, UP);
   const eye = camera.getWorldPosition(V()), goal = V().copy(eye);
-  goal.addScaledVector(forward, -y * MOVE_SPEED * dt).addScaledVector(right, x * MOVE_SPEED * dt);
+  goal.addScaledVector(forward, -y * MOVE_SPEED * mine().speed * dt).addScaledVector(right, x * MOVE_SPEED * mine().speed * dt);
   keepOutOfTables(goal, 0.15);
   // Never shove the view further than a normal step
-  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * dt;
+  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * mine().speed * dt;
   if (step.length() > most) step.multiplyScalar(most / step.length());
   player.position.add(step);
 }
@@ -2728,17 +3356,20 @@ function restingHand(hand, eye, dt) {
   hand.attack = Math.max(0, hand.attack - dt / (hand.held?.weapon ? 0.55 : 0.36));
 }
 
+// Spells need an empty hand, or a staff
+const canCast = (hand) => !hand.held || (hand.held.weapon === WEAPONS.staff && !hand.arriving);
+const spellSpot = (hand) => hand.held ? V(0, WEAPONS.staff.blade[1], 0).applyQuaternion(hand.held.mesh.quaternion).add(hand.held.pos) : V().copy(hand.pos);
 function updateSpellHand(hand, trigger, dt) {
   // Hold the trigger with an empty hand to charge a spell, let go to cast it
   const orb = hand.orb;
-  if (trigger > 0.5 && !hand.reading && !hand.hold && !hand.held && !hand.wasGripping && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55);
+  if (trigger > 0.5 && !hand.reading && !hand.hold && canCast(hand) && (!hand.wasGripping || hand.held) && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55 * mine().charge);
   else if (hand.charge > 0) {
-    if (hand.charge >= 1 && trigger <= 0.5 && !hand.held && knockedOut <= 0) cast(hand, V().copy(hand.pos).addScaledVector(pointing(hand), 0.12), pointing(hand));
+    if (hand.charge >= 1 && trigger <= 0.5 && canCast(hand) && knockedOut <= 0) cast(hand, spellSpot(hand).addScaledVector(pointing(hand), 0.12), pointing(hand));
     hand.charge = 0;
   }
   orb.visible = hand.charge > 0.05;
   if (!orb.visible) return;
-  orb.position.copy(V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos));
+  orb.position.copy(hand.held ? spellSpot(hand) : V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos));
   orb.scale.setScalar(hand.charge * (1 + Math.sin(performance.now() * 0.02) * 0.08));
   orb.material.color.set(SPELLS[spell].color);
 }
@@ -2799,8 +3430,9 @@ function updatePlayer(dt) {
 
   poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw), yaw: myYaw, headQuat, hands: myHands }, dt);
   if (inVR || viewMode === 0) { me.head.scale.setScalar(0.0001); me.neck.scale.setScalar(0.0001); }
-  me.mouth.scale.set(1.3, 0.12, 0.5);
+  me.mouth.scale.set(1.2, 0.001, 0.6);
 
+  updateGear(dt);
   const left = myHands.left, full = Math.max(0.01, myHealth / 100);
   barBack.visible = barFill.visible = inVR && !!left.controller;
   barBack.quaternion.copy(left.quat); barFill.quaternion.copy(left.quat);
@@ -2840,11 +3472,19 @@ function addFriend(id, name) {
     removeFriend(id);
   }
   const body = makeCharacter({ ...PLAYER_LOOK, shirt: FRIEND_SHIRTS[id % FRIEND_SHIRTS.length] }, true);
-  const f = { id, name, body, tag: makeNameTag(name, body.root), eye: V(0, 1.6, 1.5), goal: null, now: null, yaw: 0, health: 100, seen: performance.now() };
+  const f = { id, name, body, tag: makeNameTag(name, body.root), eye: V(0, 1.6, 1.5), cls: 0, goal: null, now: null, yaw: 0, health: 100, seen: performance.now() };
   body.root.visible = false;
   f.now = null;
   friends.set(id, f);
   return f;
+}
+// Changes what a friend is wearing when they pick a class
+function setFriendClass(f, n) {
+  if (n === f.cls || !CLASSES[n]) return;
+  f.cls = n;
+  scene.remove(f.body.root);
+  f.body = makeCharacter({ ...lookOf(n), ...(n ? {} : { shirt: FRIEND_SHIRTS[f.id % FRIEND_SHIRTS.length] }) }, true);
+  f.body.root.add(f.tag);
 }
 function removeFriend(id) {
   const f = friends.get(id);
@@ -2853,17 +3493,21 @@ function removeFriend(id) {
   f.tag.material.map.dispose();
   friends.delete(id);
   for (const e of fighters) e.holds = e.holds.filter((h) => h.who !== id);
-  for (const o of objects) if (o.holder === id) { o.holder = null; o.heldBy = null; o.vel.set(0, 0, 0); }
+  for (const o of objects) {
+    if (o.holder === id) { o.holder = null; o.heldBy = null; o.vel.set(0, 0, 0); }
+    if (o.gear === id && net.mode !== 'client') { o.stuck = null; o.pos.copy(o.start); }
+  }
 }
 
 // ----- What gets sent -----
 function myPose() {
   const headQuat = camera.getWorldQuaternion(Q());
   const hold = (h) => h.held || h.wasGripping ? 1 : 0;
-  return [...pack(eyePos), ...pack(headQuat), ...pack(myHands.left.pos), ...pack(myHands.left.quat), ...pack(myHands.right.pos), ...pack(myHands.right.quat), r3(myYaw), Math.round(myHealth), hold(myHands.left), hold(myHands.right), me.kick > 0 ? 1 : 0];
+  return [...pack(eyePos), ...pack(headQuat), ...pack(myHands.left.pos), ...pack(myHands.left.quat), ...pack(myHands.right.pos), ...pack(myHands.right.quat), r3(myYaw), Math.round(myHealth), hold(myHands.left), hold(myHands.right), me.kick > 0 ? 1 : 0, myClass];
 }
 function readPose(f, a) {
-  if (!numbers(a, 26)) return;
+  if (!numbers(a, 27)) return;
+  setFriendClass(f, a[26]);
   const at = (i) => ({ pos: vec(a.slice(i, i + 3)), quat: quatOf(a.slice(i + 3, i + 7)) });
   const goal = { head: at(0), left: at(7), right: at(14), yaw: a[21], fists: { left: a[23], right: a[24] } };
   if (!goal.head.quat || !goal.left.quat || !goal.right.quat) return;
@@ -2876,18 +3520,18 @@ function readPose(f, a) {
 function sendUpdate() {
   if (net.mode === 'client') {
     const o = [];
-    for (const side of SIDES) { const h = myHands[side].held; if (h) o.push([h.id, ...pack(h.pos), ...pack(h.mesh.quaternion)]); }
+    for (const h of [myHands.left.held, myHands.right.held, ...Object.values(holsters).map((x) => x.held)]) { if (h) o.push([h.id, ...pack(h.pos), ...pack(h.mesh.quaternion)]); }
     sendTo(net.host, { t: 'p', p: myPose(), o });
   } else if (net.mode === 'host' && net.conns.size) {
     const p = [[0, ...myPose()]];
     for (const f of friends.values()) if (f.goal) {
       const g = f.goal;
-      p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0]);
+      p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls]);
     }
     tellAll({
-      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel))], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber],
+      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type],
       o: objects.map((x) => [x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
-      e: fighters.map((f) => f.state === 'off' ? [0] : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, f.armed ? 1 : 0, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
+      e: fighters.map((f) => f.state === 'off' ? [0] : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
   }
 }
@@ -2901,7 +3545,7 @@ function hostHears(id, m) {
   const o = Number.isInteger(m.id) ? objects[m.id] : null, e = Number.isInteger(m.e) ? fighters[m.e] : null;
   if (m.t === 'p') {
     readPose(f, m.p);
-    if (Array.isArray(m.o)) for (const x of m.o.slice(0, 2)) {
+    if (Array.isArray(m.o)) for (const x of m.o.slice(0, 5)) {
       const held = numbers(x, 8) && objects[x[0]], q = held && quatOf(x.slice(4, 8));
       if (q && held.holder === id) { held.net.pos.set(x[1], x[2], x[3]); held.net.quat.copy(q); }
     }
@@ -2915,16 +3559,18 @@ function hostHears(id, m) {
       o.pos.copy(p); o.mesh.quaternion.copy(q); o.vel.copy(v);
       if (v.length() > 14) o.vel.multiplyScalar(14 / v.length());
       o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
+      o.boost = Number.isFinite(m.b) ? clamp(m.b, 0.5, 2.5) : 1;
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
-    if (d && numbers([m.w, m.s, m.m, m.z, m.f], 5) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 60), flags: m.f & 31 }); sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
+    if (d && numbers([m.w, m.s, m.m, m.z, m.f], 5) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), flags: m.f & 31 }); sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
   else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
     if (blade ? blade.weapon?.point && blade.holder === id : m.item === undefined) addHold(e, { who: id, side: m.side, part: m.part, item: blade ? m.item : null, off: vec(m.off) || V() });
   } else if (m.t === 'free' && e && SIDES.includes(m.side)) dropHold(e, id, m.side, Number.isInteger(m.item) ? m.item : null, vec(m.v) && vec(m.v).length() < 12 ? vec(m.v) : null);
   else if (m.t === 'rule') useRule(m.a);
+  else if (m.t === 'stop') stopTime();
   else if (m.t === 'shove') { const p = vec(m.p), v = vec(m.v); if (p && v) shoveObjects(p, v.normalize()); }
   else if (m.t === 'wave' && mapNumber > 0) { gongSwing = 1; sound('gong', GONG); gongRung(); }
   else if (m.t === 'reset') resetObjects();
@@ -2939,6 +3585,7 @@ function clientHears(m) {
   if (!m || typeof m !== 'object') return;
   net.heard = performance.now();
   if (m.t === 'welcome' && Number.isInteger(m.id)) {
+    parkAllMine();
     net.id = m.id;
     stopWaves();
     showMap(0);
@@ -2951,10 +3598,12 @@ function clientHears(m) {
     for (const x of m.n.slice(0, MAX_PLAYERS)) if (Array.isArray(x) && Number.isInteger(x[0]) && x[0] !== net.id) { here.add(x[0]); addFriend(x[0], cleanName(x[1]) || 'Fighter'); }
     for (const id of [...friends.keys()]) if (!here.has(id)) removeFriend(id);
   } else if (m.t === 'cast') { if (m.by !== net.id) hearCast(m); }
+  else if (m.t === 'fx') { const p = vec(m.p); if (p) effect(m.k, p); }
+  else if (m.t === 'shot') { const p = vec(m.p), v = vec(m.v); if (p && v && v.length() > 0.1 && Number.isFinite(m.h)) shoot(m.k ? 1 : 0, p, v.normalize(), clamp(m.h, 0, 2)); }
   else if (m.t === 's') {
     if (Array.isArray(m.p)) for (const x of m.p) if (Array.isArray(x) && friends.has(x[0])) readPose(friends.get(x[0]), x.slice(1));
-    if (numbers(m.b, 7)) {
-      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5] });
+    if (numbers(m.b, 8)) {
+      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5], type: clamp(m.b[7] | 0, -1, TYPES.length - 1) });
       if (m.b[6] !== mapNumber && MAPS[m.b[6]]) {
         for (const side of SIDES) { letGo(myHands[side], V()); letGoFighter(myHands[side]); }
         for (const f of fighters) f.state = 'off';
@@ -2962,8 +3611,8 @@ function clientHears(m) {
         goToStart();
       }
     }
-    if (numbers(m.w, 4)) {
-      travel = m.w[3];
+    if (numbers(m.w, 6)) {
+      travel = m.w[3]; stopped = m.w[4]; stopRest = m.w[5];
       if (waveOn && !m.w[1]) sound('win');
       [wave, waveOn, nextWave] = [m.w[0], !!m.w[1], m.w[2]];
     }
@@ -2982,22 +3631,24 @@ function clientHears(m) {
       if (!f || !numbers(x, 1)) return;
       const state = STATES[x[0]] || 'off';
       if (state === 'off') { if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
-      if (!numbers(x, 14)) return;
+      if (!numbers(x, 15)) return;
+      if (i && x[14] !== f.typeId && TYPES[x[14]]) { setType(f, x[14]); f.state = 'off'; }
       const limp = state === 'rag' || state === 'down';
-      if (limp && !numbers(x, 59)) return;
+      if (limp && !numbers(x, 60)) return;
       if (f.state === 'off') { f.body.cut = 0; f.armed = !!f.kind; f.body.blend = 0; f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
       if (state !== f.state || Math.abs(f.t - x[1]) > 0.2) f.t = x[1];
       if (x[10] > f.stagger + 0.3) f.body.blink = 0.35;
       f.state = state;
       f.swings = x[11];
       if (limp) {
-        const spots = Array.from({ length: 15 }, (_, n) => V(x[14 + n * 3], x[15 + n * 3], x[16 + n * 3]).multiplyScalar(0.01));
+        const spots = Array.from({ length: 15 }, (_, n) => V(x[15 + n * 3], x[16 + n * 3], x[17 + n * 3]).multiplyScalar(0.01));
         if (!f.net) spots.forEach((p, n) => { if (!f.body.j[n].lengthSq()) f.body.j[n].copy(p); });
         f.net = spots;
       } else if (f.net) { f.net = null; if (state === 'getup') saveForBlend(f.body); }
       LIMBS.forEach((l, zone) => { if (l && x[12] & l.bit && !(f.body.cut & l.bit)) cutOff(f, zone, V(f.lean.x, 0, f.lean.z)); });
       f.body.cut = x[12];
-      if (!x[13]) dropWeapon(f); else f.armed = !!f.kind;
+      if (!(x[13] & 1)) dropWeapon(f); else f.armed = !!f.kind;
+      if (!(x[13] & 2)) dropShield(f); else f.guard = 60;
       f.goal = { x: x[2], z: x[3], yaw: x[4], lx: x[5], lz: x[6], hx: x[7], hz: x[8], twist: x[9], stagger: x[10] };
     });
   }
@@ -3090,6 +3741,7 @@ function leaveRoom(message) {
   for (const id of [...friends.keys()]) removeFriend(id);
   for (const o of objects) { o.holder = null; o.heldBy = null; }
   setNet('solo', message || 'You left the room.');
+  for (const h of Object.values(holsters)) h.held = null;
   if (wasClient) { travel = 0; for (const f of fighters) f.state = 'off'; stopWaves(); resetObjects(); placePartner(); }
   refreshButtons();
   try { peer?.destroy(); } catch {}
@@ -3145,14 +3797,14 @@ function resetAll() {
 }
 
 // ===== COMPUTER AND PHONE CONTROLS (for playing without a headset) =====
-const refreshButtons = () => { $('grab').textContent = myHands.right.held ? 'Throw' : 'Grab'; };
+const refreshButtons = () => { $('grab').textContent = myHands.right.held ? 'Throw' : myGear().some(({ o }) => o.heldBy?.holster) ? 'Draw' : 'Grab'; };
 const typing = () => !$('menu').hidden;
 let castRest = 0;
 function screenGrab() {
   if (renderer.xr.isPresenting || knockedOut > 0) return;
   const hand = myHands.right, look = camera.getWorldDirection(V());
   if (hand.held) letGo(hand, V().copy(look).multiplyScalar(7.5).add(V(0, 1.4, 0)));
-  else {
+  else if (!drawGear()) {
     const o = aimedObject(camera.getWorldPosition(V()), look, 3, 0.82);
     if (o) take(hand, o);
   }
@@ -3165,7 +3817,7 @@ function screenAttack() {
 }
 function screenCast() {
   if (renderer.xr.isPresenting || knockedOut > 0 || castRest > 0) return;
-  castRest = 0.7;
+  castRest = 0.7 / mine().charge;
   const look = camera.getWorldDirection(V());
   cast(myHands.left, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look);
 }
@@ -3212,10 +3864,11 @@ on('kick', kick);
 on('book', () => { // walk up to the book and look down at it
   closeMenu();
   viewMode = 0;
-  camera.rotation.set(-0.62, 0, 0); player.rotation.y = 0;
+  camera.rotation.set(-0.62, 0, 0); player.rotation.y = 0; bookPage = 0;
   player.position.x = BOOK.x; player.position.z = BOOK.z + 0.62;
   myHands.left.fresh = myHands.right.fresh = true;
 });
+on('class', () => { $('book').click(); bookPage = 1; });
 on('slow', () => { closeMenu(); toggleSlow(); });
 const showMuted = () => { $('mute').textContent = 'Sound: ' + (muted ? 'off' : 'on'); };
 showMuted();
@@ -3253,7 +3906,7 @@ addEventListener('keydown', (e) => {
   if (typing()) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-6]$/.test(e.code)) chooseSpell(Number(e.code[5]) - 1);
+  if (/^Digit[1-7]$/.test(e.code)) chooseSpell(Number(e.code[5]) - 1);
   KEYS[e.code]?.();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -3367,7 +4020,7 @@ function updateText(dt) {
   if (boardRest > 0) return;
   boardRest = 0.4;
   const left = fighters.filter((f) => f.id && alive(f)).length;
-  const news = knockedOut > 0 ? 'Knocked out! Back in a moment…'
+  const news = stopped > 0 && knockedOut <= 0 ? 'Time is stopped: ' + Math.ceil(stopped) : knockedOut > 0 ? 'Knocked out! Back in a moment…'
     : travel > 0 ? 'Leaving for ' + MAPS[rules.map].name + ' in ' + Math.ceil(travel)
     : mapNumber === 0 ? 'Use the book to choose a fight, then press Start'
     : rules.sandbox ? 'Sandbox: ' + left + (left === 1 ? ' enemy' : ' enemies') + ' here'
@@ -3376,7 +4029,7 @@ function updateText(dt) {
   const names = [myName, ...[...friends.values()].map((f) => f.name)].join(', ');
   drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Trigger with an empty hand: charge a spell', 'Hold B: spell wheel   Left stick click: kick', 'Y / X: taller / shorter   A: reset   Right stick click: slow']);
   help.textContent = news + (net.mode === 'solo' ? '' : ' · Room ' + net.code);
-  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-6 spells, tap the book';
+  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-7 spells, tap the book';
 }
 function update(dt) {
   if (renderer.xr.isPresenting) updateVR(dt);
@@ -3384,15 +4037,17 @@ function update(dt) {
   updatePlayer(dt);
   // Slow motion slows the world, but not you
   slowTime = net.mode === 'solo' ? Math.max(0, slowTime - dt) : 0;
-  const world = slowTime > 0 ? dt * 0.3 : dt;
+  updateTimeStop(dt);
+  const world = stopped > 0 ? 0 : slowTime > 0 ? dt * 0.3 : dt;
   followObjects(dt);
   for (let i = 0; i < 2; i++) {
-    stepObjects(world / 2);
-    if (net.mode !== 'client') objectsHitFighters(world / 2);
+    if (world > 0) stepObjects(world / 2);
+    if (world > 0 && net.mode !== 'client') objectsHitFighters(world / 2);
   }
   for (const f of fighters) updateFighter(f, world);
   if (net.mode !== 'client') updateWaves(world);
   checkEnemyBlades();
+  updateShots(world);
   followStuck();
   updateBolts(world);
   updatePieces(world);
@@ -3417,6 +4072,11 @@ function update(dt) {
 showMap(1); // playing alone starts in the Ironyard
 resetObjects();
 placePartner();
+let lastClass = 0;
+try { lastClass = Math.max(0, CLASSES.findIndex((c) => c.name === localStorage.getItem('ironyard-class'))); } catch {}
+myBodies[0] = me;
+player.updateMatrixWorld(true);
+chooseClass(lastClass, true);
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   update(Math.min(clock.getDelta(), 0.05));
