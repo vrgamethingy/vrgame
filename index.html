@@ -98,7 +98,7 @@ const ENEMY_DAMAGE = 14;    // health lost per hit. You have 100
 const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
-const GAME_VERSION = 15;     // everyone in a room needs the same version
+const GAME_VERSION = 16;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -2151,7 +2151,7 @@ function updateShadows() {
 
 // ===== THE BOOK OF RULES =====
 // Change the settings here. Everyone in the room can use it.
-const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true, type: -1 }; // type -1 is a mix of everything
+const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true, type: -1, dummy: true }; // type -1 is a mix of everything
 const LEVELS = [{ name: 'Easy', damage: 8, slow: 1.45, health: 0.75 }, { name: 'Normal', damage: ENEMY_DAMAGE, slow: 1, health: 1 }, { name: 'Hard', damage: 22, slow: 0.72, health: 1.35 }];
 const BOOK_W = 0.72, BOOK_H = 0.46;
 const bookTurn = Q().setFromAxisAngle(V(1, 0, 0), -0.75);
@@ -2203,6 +2203,7 @@ function bookButtons() {
   add(622, 430, 480, 100, travel > 0 ? 'Leaving in ' + Math.ceil(travel) + '… (stop)' : away ? 'Start' : rules.sandbox ? 'Bring in enemies' : waveOn || nextWave > 0 ? 'Stop waves' : 'Start waves', true, 'start', true);
   add(622, 580, 235, 72, 'Clear yard', false, 'clear');
   if (mapNumber !== 0) add(867, 580, 235, 72, 'Go to lobby', false, 'lobby');
+  add(622, 664, 480, 56, 'Training dummy: ' + (rules.dummy ? 'on' : 'off'), rules.dummy, { dummy: !rules.dummy });
   return b;
 }
 function drawBook() {
@@ -2308,12 +2309,14 @@ function setRules(change) {
   if (Number.isInteger(change.level)) rules.level = clamp(change.level, 0, 2);
   if (typeof change.fight === 'boolean') rules.fight = change.fight;
   if (typeof change.spray === 'boolean') rules.spray = change.spray;
+  if (typeof change.dummy === 'boolean') rules.dummy = change.dummy;
 }
 function goToMap(n) {
   travel = 0;
   stopWaves();
   for (const side of SIDES) letGo(myHands[side], V());
   showMap(n);
+  dummy.state = 'off'; dummy.back = 0.4;
   resetObjects();
   goToStart();
   refreshButtons();
@@ -4572,7 +4575,7 @@ function setTypeSwap(a, b) {
 function spawnEnemies(count) {
   // Use enemies that are not here yet, then ones that are already beaten
   if (map.boss && ['off', 'down'].includes(bossOf[map.boss].state)) { spawnBoss(); count = rules.sandbox ? count - 1 : Math.min(count, wave - 1); if (count <= 0) return; } // helpers turn up later
-  const all = fighters.filter((f) => f.id && !f.boss), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
+  const all = fighters.filter((f) => f.id && !f.boss && !f.dummy), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
   ready.forEach((id, i) => {
     const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i) + (Math.random() < 0.5 ? TYPES.length : 0), along = Math.floor(i / map.gates.length) * 0.9;
     if (f.typeId !== type) {
@@ -4592,7 +4595,7 @@ function startWave() {
 }
 function stopWaves() {
   waveOn = false; wave = 0; nextWave = 0;
-  for (const f of fighters) if (f.id && f.state !== 'off') removeFighter(f);
+  for (const f of fighters) if (f.id && !f.dummy && f.state !== 'off') removeFighter(f);
   for (const p of loosePieces) p.life = Math.min(p.life, 0.6);
 }
 function removeFighter(f) {
@@ -4612,7 +4615,7 @@ function gongRung() {
   else if (!waveOn) startWave();
 }
 function updateWaves(dt) {
-  if (waveOn && fighters.every((f) => !f.id || !alive(f))) {
+  if (waveOn && fighters.every((f) => !f.id || f.dummy || !alive(f))) {
     waveOn = false;
     nextWave = 7;
     sound('win');
@@ -4764,6 +4767,7 @@ function nextStep(pos, goal) {
 }
 
 function think(f, dt) {
+  if (f.dummy) { if (f.state !== 'idle' && !(f.state === 'stunned' && f.t <= f.wait)) enter(f, 'idle'); return; } // just stands there
   let goal = null, distance = 99;
   for (const p of targets()) {
     const d = Math.hypot(p.x - f.pos.x, p.z - f.pos.z);
@@ -4886,7 +4890,7 @@ function updateFighter(f, dt) {
       if (f.state === 'down' && f.t > 14) { removeFighter(f); return; }
       if (f.state === 'ko') {
         // In waves they are out of the fight. In the sandbox they wake up again
-        if (f.id && !rules.sandbox) { if (f.t > 16) { removeFighter(f); return; } }
+        if (f.id && !f.dummy && !rules.sandbox) { if (f.t > 16) { removeFighter(f); return; } }
         else if (f.t > SLEEP) { f.health = Math.max(f.health, f.maxHealth * 0.5); enter(f, 'rag'); }
         if (Math.random() < dt * 5) { const a = f.time * 4; f.time += 0.3; addSpark(V().copy(f.headPos).add(V(Math.sin(a) * 0.2, 0.2, Math.cos(a) * 0.2)), V(0, 0.25, 0), new THREE.Color(0xffe14d), 0.7, 0); }
       }
@@ -5613,6 +5617,31 @@ function hearBoss(f, x) {
   f.goal = { x: clamp(x[4], -ARENA, ARENA), z: clamp(x[5], -ARENA, ARENA), yaw: x[6], up: clamp(x[9], 0, 15), aim };
 }
 
+// ===== THE TRAINING DUMMY: the orange shirt guy =====
+// He never fights back and does not count as an enemy. Everything works on him, and he comes back in one piece.
+const DUMMY_LOOK = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
+const DUMMY_SPOT = V(2.6, 0, -3.6), DUMMY_HEALTH = 100, DUMMY_REST = 14; // seconds until he heals if you leave him alone
+const dummy = makeFighter(fighters.length, -1);
+Object.assign(dummy, { dummy: true, body: makeCharacter(DUMMY_LOOK, true), type: { name: 'Training dummy', style: 'dummy', reach: 1, hurt: 0, windup: 1, poise: 1.1, look: DUMMY_LOOK }, maxHealth: DUMMY_HEALTH, back: 0, calm: 0, last: 0 });
+dummy.body.root.visible = false;
+fighters.push(dummy);
+function updateDummy(dt) { // the host looks after him
+  if (net.mode === 'client' || dt <= 0) return;
+  const f = dummy, wanted = rules.dummy && !map.boss; // bosses need the space
+  if (!wanted) { if (f.state !== 'off') removeFighter(f); f.back = 0.3; return; }
+  if (f.state === 'off') {
+    f.back -= dt;
+    if (f.back > 0) return;
+    placeFighter(f, DUMMY_SPOT.x, DUMMY_SPOT.z, Math.atan2(DUMMY_SPOT.x - START.x, DUMMY_SPOT.z - START.z), 'idle');
+    f.calm = 0; f.last = f.health;
+    burst(V(f.pos.x, 0.9, f.pos.z), 0xffe08a, 24, 2);
+    return;
+  }
+  if (Math.abs(f.health - f.last) > 0.5 || f.holds.length) { f.calm = 0; f.last = f.health; } else f.calm += dt;
+  const hurt = f.health < f.maxHealth * LEVELS[rules.level].health - 1 || f.body.cut || Math.hypot(f.pos.x - DUMMY_SPOT.x, f.pos.z - DUMMY_SPOT.z) > 1.5;
+  if (f.state === 'down' ? f.t > 6 : hurt && f.calm > DUMMY_REST && alive(f)) { removeFighter(f); f.back = 1; }
+}
+
 // ===== MOVEMENT =====
 const forward = V(), right = V();
 // x: left/right, y: forward/back (forward is negative, like a thumbstick)
@@ -5916,7 +5945,7 @@ function sendUpdate() {
       p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls]);
     }
     tellAll({
-      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
+      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type, rules.dummy ? 1 : 0], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
       e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
@@ -6011,7 +6040,7 @@ function clientHears(m) {
   else if (m.t === 's') {
     if (Array.isArray(m.p)) for (const x of m.p) if (Array.isArray(x) && friends.has(x[0])) readPose(friends.get(x[0]), x.slice(1));
     if (numbers(m.b, 8)) {
-      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5], type: clamp(m.b[7] | 0, -1, TYPES.length - 1) });
+      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5], dummy: !!m.b[8], type: clamp(m.b[7] | 0, -1, TYPES.length - 1) });
       if (m.b[6] !== mapNumber && MAPS[m.b[6]]) {
         for (const side of SIDES) { letGo(myHands[side], V()); letGoFighter(myHands[side]); }
         for (const f of fighters) f.state = 'off';
@@ -6480,7 +6509,7 @@ function updateText(dt) {
   if (boardRest > 0) return;
   boardRest = 0.4;
   const big = map.boss && bossOf[map.boss], fighting = big && alive(big);
-  const left = fighters.filter((f) => f.id && alive(f)).length;
+  const left = fighters.filter((f) => f.id && !f.dummy && alive(f)).length;
   const news = stopped > 0 && knockedOut <= 0 ? 'Time is stopped: ' + Math.ceil(stopped) : knockedOut > 0 ? 'Knocked out! Back in a moment…'
     : travel > 0 ? 'Leaving for ' + MAPS[rules.map].name + ' in ' + Math.ceil(travel)
     : mapNumber === 0 ? 'Use the book to choose a fight, then press Start'
@@ -6508,6 +6537,7 @@ function update(dt) {
   }
   for (const f of fighters) updateFighter(f, world);
   updateBossDangers(world);
+  updateDummy(world);
   if (net.mode !== 'client') updateWaves(world);
   checkEnemyBlades();
   updateShots(world);
