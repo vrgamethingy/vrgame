@@ -34,7 +34,10 @@
   #spell { border: 4px solid #ff8a2a; padding: 0 14px; }
   #wheel { position: fixed; inset: 0; background: #221c1880; }
   #wheel div { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-  #wheel button { position: absolute; width: 92px; height: 92px; margin: -46px; padding: 0; border-radius: 50%; border: 5px solid; font-size: 14px; }
+#wheel button { position: absolute; width: 92px; height: 98px; margin: -49px 0 0 -46px; padding: 0; border-radius: 16px; background: #2b221ce8; color: #fff; font-size: 14px; line-height: 1.15; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  #wheel img { width: 60px; height: 60px; display: block; }
+  #wheel button.on { outline: 4px solid #fff; }
+  #wheel #mix { width: 92px; height: 92px; margin: -46px; border-radius: 50%; background: var(--ember); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -96,7 +99,7 @@ const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
-const GAME_VERSION = 8;     // everyone in a room needs the same version
+const GAME_VERSION = 9;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -226,7 +229,7 @@ function makeNameTag(name, parent) {
 }
 
 // ===== SPARKS =====
-const SPARKS = 420;
+const SPARKS = 800;
 const sparkGeometry = new THREE.BufferGeometry();
 const sparkPos = new Float32Array(SPARKS * 3).fill(-50), sparkCol = new Float32Array(SPARKS * 3);
 sparkGeometry.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
@@ -287,6 +290,8 @@ const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length,
   stop: [[60, 90, 121], 1.6, 260, 0.9, 0.5],
   start: [[440, 660, 880], 0.7, 5000, 0.25, 0.2],
   cold: [[880, 660, 440], 0.9, 300, 0.12, 0.22],
+  fuse: [[262, 392, 523, 659], 0.8, 900, 0.3, 0.25],
+  boom: [[62, 44], 0.6, 420, 0.7, 0.7],
   slice: [[320], 0.09, 5200, 0.13, 0.3],
   zap: [[90, 1900], 0.16, 7000, 0.22, 0.25],
   ice: [[1800, 2400, 3100], 0.3, 6000, 0.1, 0.12],
@@ -1802,8 +1807,8 @@ let travel = 0, bookHover = -1, bookDrawn = '', bookRest = 0;
 // Every button on the page: position, size, words, whether it is switched on, and what it does
 function bookButtons() {
   const b = [], add = (x, y, w, h, text, on, action, big) => b.push({ x, y, w, h, text, on, action, big });
-  add(50, 672, 235, 52, 'Rules', bookPage === 0, { page: 0 });
-  add(295, 672, 235, 52, 'Classes', bookPage === 1, { page: 1 });
+  ['Rules', 'Classes', 'Mixes'].forEach((name, i) => add(50 + i * 163, 672, 153, 52, name, bookPage === i, { page: i }));
+  if (bookPage === 2) return b;
   if (bookPage === 1) {
     CLASSES.forEach((c, i) => add(50, 98 + i * 79, 480, 68, c.name, i === myClass, { cls: i }));
     return b;
@@ -1835,7 +1840,16 @@ function drawBook() {
   g.fillStyle = fold; g.fillRect(500, 0, 152, 736);
   g.textBaseline = 'middle'; g.textAlign = 'center';
   const words = (text, x, y, size, color = '#3a2417', weight = 700) => { g.fillStyle = color; g.font = weight + ' ' + size + 'px system-ui, sans-serif'; g.fillText(text, x, y); };
-  if (bookPage === 1) {
+  if (bookPage === 2) {
+    // Every pair of spells and what it makes
+    words('Mixing spells', 290, 48, 46, '#7a2622'); words('Same in both hands', 862, 510, 34, '#7a2622');
+    const row = (c, x, y) => {
+      c.from.forEach((n, i) => { g.drawImage(ICONS[n].canvas, x + i * 47 - 22, y - 22, 44, 44); });
+      g.textAlign = 'left'; words(c.name, x + 82, y + (c.about ? -9 : 2), c.about ? 26 : 22); words(c.about, x + 82, y + 16, 19, '#5d4530', 600); g.textAlign = 'center';
+    };
+    COMBOS.slice(0, 21).forEach((c, i) => row(c, i < 12 ? 62 : 640, i < 12 ? 100 + i * 47.5 : 48 + (i - 12) * 47.5));
+    COMBOS.slice(21).forEach((c, i) => row({ ...c, about: '' }, i % 2 ? 912 : 640, 554 + (i >> 1) * 47.5));
+  } else if (bookPage === 1) {
     // The class you are looking at, or the one you are using
     const c = CLASSES[buttons[bookHover]?.action.cls ?? myClass];
     words('Choose your class', 290, 52, 48, '#7a2622'); words(c.name, 862, 66, 58, '#7a2622');
@@ -2401,13 +2415,18 @@ function readBareHand(hand, joints) {
   input.grip = clamp((fist - 0.35) / 0.3, 0, 1);
   // Pinch with your first finger to use a spell, or with your middle finger for the wheel and kick
   if (input.grip < 0.5) {
-    const first = pinch('index-finger-tip'), second = pinch('middle-finger-tip');
+    const first = pinch('index-finger-tip'), second = pinch('middle-finger-tip'), third = pinch('ring-finger-tip'), gapTo = (tip) => at('thumb-tip').distanceTo(at(tip));
+    // The left hand has its wheel on the ring finger
+    if (hand.side === 'left' && third > 0.6 && gapTo('ring-finger-tip') < gapTo('middle-finger-tip') - 0.004) input.wheel = true;
     const closer = at('thumb-tip').distanceTo(at('middle-finger-tip')) < at('thumb-tip').distanceTo(at('index-finger-tip')) - 0.006;
-    if (second > 0.6 && closer) { if (hand.side === 'right') input.wheel = true; else input.kick = true; } else input.trigger = first;
+    if (input.wheel) { /* already busy with the wheel */ } else if (second > 0.6 && closer) { if (hand.side === 'right') input.wheel = true; else input.kick = true; } else input.trigger = first;
   }
   // Pinch with your left hand and drag to walk
   if (hand.side === 'left') {
-    if (input.trigger > 0.7 && !hand.held && !hand.reading) {
+    // ...unless your right hand is already holding a spell, and then the left hand can make one too
+    if (input.trigger > 0.7 && !hand.dragFrom && myHands.right.charge > 0) hand.casting = true;
+    if (input.trigger < 0.4) hand.casting = false;
+    if (input.trigger > 0.7 && !hand.held && !hand.reading && !hand.casting) {
       hand.dragFrom ||= V().copy(wrist.position);
       const move = V().subVectors(wrist.position, hand.dragFrom), look = Math.atan2(...(() => { const d = V(0, 0, -1).applyQuaternion(camera.quaternion); return [-d.x, -d.z]; })());
       move.applyQuaternion(yawTurn(-look));
@@ -2431,7 +2450,8 @@ function readHand(hand, i) {
   const input = noInput();
   input.trigger = value(0); input.grip = value(1);
   input.x = pad?.axes[2] ?? 0; input.y = pad?.axes[3] ?? 0;
-  if (hand.side === 'right') input.wheel = !!b[5]?.pressed; else input.kick = !!b[3]?.pressed;
+  input.wheel = !!b[5]?.pressed; // B on the right, Y on the left
+  if (hand.side === 'left') input.kick = !!b[3]?.pressed && !b[4]?.pressed;
   // The controllers feel where your fingers rest, so you can point and give a thumbs up
   const thumb = [3, 4, 5].some((n) => b[n]?.touched) ? 0.65 : input.grip > 0.6 ? 0.25 : 0.1;
   const first = b[0]?.touched || input.trigger > 0.02 ? 0.25 + input.trigger * 0.75 : 0.02;
@@ -2445,6 +2465,7 @@ function readHand(hand, i) {
 
 // Each hand remembers where it is, what it holds and how fast it moves
 const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, input: noInput(), wasTrigger: false, wasWheel: false, wasKick: false, reading: false, touching: false, dragFrom: null, hold: null, stab: null, table: null, bookTrigger: false, source: null, controller: null, fresh: true,
+  spell: 0, trigger: 0, spent: false, badge: null,
   orb: part(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8a2a })),
   aim: part(new THREE.SphereGeometry(0.022, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0b0 })) });
 const myHands = { left: newHand('left'), right: newHand('right') };
@@ -2659,7 +2680,11 @@ function checkHits(hand, dt) {
 // ----- Getting hit, and blocking -----
 function hurtMe(amount) {
   if (knockedOut > 0) return;
-  myHealth = Math.max(0, myHealth - amount / mine().health);
+  myHealth = Math.max(0, myHealth - amount / mine().health * (buffs.armour > 0 ? 0.35 : 1));
+  if (myHealth <= 0 && buffs.guard > 0) { // the guardian spell saves you once
+    buffs.guard = 0; myHealth = 60;
+    burst(eyePos, 0xffe08a, 40, 4); sound('heal');
+  }
   sinceHurt = 0;
   hurtFlash = 1;
   sound('hurt');
@@ -2884,16 +2909,24 @@ function chooseClass(n, quiet) {
 }
 
 // ===== SPELLS =====
+// What a hit can do, added together: knock over, freeze, lift into the air, shock, sharp blade
+const KNOCK = 1, FREEZE = 2, LIFT = 4, SHOCK = 8, SHARP = 16, HIGH = 32; // high up on an arm or leg
 const SPELLS = [
-  { name: 'Fire', color: 0xff8a2a, css: '#ff8a2a' }, { name: 'Gust', color: 0xd6f6ff, css: '#bfeaf7' }, { name: 'Lightning', color: 0xffee58, css: '#f2d83b' },
-  { name: 'Frost', color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', color: 0x5fe07a, css: '#5fd077' }, { name: 'Time stop', color: 0xffe08a, css: '#d9a62e' },
+  { name: 'Fire', about: ['Exploding ball', 'of flame'], color: 0xff8a2a, css: '#ff8a2a' }, { name: 'Gust', about: ['Knocks people', 'over'], color: 0xd6f6ff, css: '#bfeaf7' }, { name: 'Lightning', about: ['Jumps between', 'three enemies'], color: 0xffee58, css: '#f2d83b' },
+  { name: 'Frost', about: ['Freezes one', 'enemy solid'], color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', about: ['Throws people', 'into the air'], color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', about: ['Heals you and', 'nearby friends'], color: 0x5fe07a, css: '#5fd077' }, { name: 'Time stop', about: ['Freezes all', 'but you'], color: 0xffe08a, css: '#d9a62e' },
 ];
 let spell = 0, healRest = 0;
-function chooseSpell(n) {
-  spell = (n + SPELLS.length) % SPELLS.length;
-  $('spell').textContent = SPELLS[spell].name;
-  $('spell').style.borderColor = SPELLS[spell].css;
-  buzz(myHands.right, 0.4, 40);
+// In VR each hand has its own spell. On a phone or computer there is just one
+function chooseSpell(n, side) {
+  n = (n + SPELLS.length) % SPELLS.length;
+  for (const s of SIDES) if (!side || side === s) myHands[s].spell = n;
+  if (side !== 'left') { spell = n; mixed = null; showSpell(); }
+  buzz(myHands[side || 'right'], 0.4, 40);
+}
+let mixed = null; // two spells to cast together, chosen on a phone or computer
+function showSpell() {
+  $('spell').textContent = mixed !== null ? COMBOS[mixed].name : SPELLS[spell].name;
+  $('spell').style.borderColor = SPELLS[mixed !== null ? COMBOS[mixed].from[0] : spell].css;
 }
 const nextSpell = () => chooseSpell(spell + 1);
 const bolts = Array.from({ length: 12 }, () => ({ mesh: part(new THREE.SphereGeometry(0.09, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffb040 })), vel: V(), life: 0, mine: false, trail: 0, kind: 0 }));
@@ -2941,7 +2974,7 @@ function inFront(from, way, reach, width) {
   }
   return list.sort((a, b) => a.d - b.d);
 }
-function cast(hand, from, way) {
+function cast(hand, from, way, spell = hand.spell) {
   if (spell === 5) {
     if (healRest > 0) { buzz(hand, 0.2, 200); return; }
     healRest = 8 / (mine().heal || 1);
@@ -3016,50 +3049,382 @@ function updateBolts(dt) {
   }
 }
 
+// ----- Spell pictures, used on the wheel, in your hands and in the menu -----
+const INK = '#1d1714';
+function drawIcon(g, n, x, y, s, ink = INK) {
+  g.save();
+  g.translate(x, y); g.scale(s / 100, s / 100);
+  g.strokeStyle = g.fillStyle = ink; g.lineWidth = 15; g.lineCap = g.lineJoin = 'round';
+  const line = (...p) => { g.beginPath(); g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); };
+  if (n === 0) { // flame
+    g.beginPath(); g.moveTo(2, -82); g.bezierCurveTo(16, -40, 58, -20, 52, 28); g.bezierCurveTo(48, 62, 22, 78, 0, 78); g.bezierCurveTo(-30, 78, -54, 56, -52, 22); g.bezierCurveTo(-50, -4, -34, -14, -30, -40); g.bezierCurveTo(-14, -30, -8, -16, -8, -6); g.bezierCurveTo(4, -28, 8, -54, 2, -82); g.fill();
+    g.globalCompositeOperation = 'destination-out'; g.beginPath(); g.moveTo(2, 14); g.bezierCurveTo(24, 34, 24, 64, 0, 64); g.bezierCurveTo(-24, 64, -20, 38, 2, 14); g.fill(); g.globalCompositeOperation = 'source-over';
+  } else if (n === 1) { // three curls of wind
+    for (const [y0, w, r] of [[-26, 26, 22], [8, 44, 24], [40, 8, 18]]) { g.beginPath(); g.moveTo(-70, y0); g.lineTo(w, y0); g.arc(w, y0 + (y0 > 0 ? r : -r), r, y0 > 0 ? -Math.PI / 2 : Math.PI / 2, y0 > 0 ? Math.PI * 0.75 : -Math.PI * 0.75, !(y0 > 0)); g.stroke(); }
+  } else if (n === 2) { g.beginPath(); [[18, -84], [-46, 12], [-6, 12], [-20, 84], [48, -20], [6, -20]].forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.closePath(); g.fill(); }
+  else if (n === 3) for (let i = 0; i < 6; i++) { g.save(); g.rotate(i * Math.PI / 3); g.lineWidth = 12; line(0, 0, 0, -74); line(-20, -62, 0, -42, 20, -62); g.restore(); } // snowflake
+  else if (n === 4) { line(-46, 4, 0, -42, 46, 4); line(-46, -32, 0, -78, 46, -32); line(-46, 62, 46, 62); g.beginPath(); g.arc(0, 28, 15, 0, 7); g.fill(); } // up, up and away
+  else if (n === 5) { g.beginPath(); g.moveTo(0, 74); g.bezierCurveTo(-96, 6, -66, -68, -28, -66); g.bezierCurveTo(-8, -64, 0, -46, 0, -38); g.bezierCurveTo(0, -46, 8, -64, 28, -66); g.bezierCurveTo(66, -68, 96, 6, 0, 74); g.fill(); } // heart
+  else { g.beginPath(); g.arc(0, 0, 68, 0, 7); g.stroke(); line(0, -38, 0, 0, 28, 18); } // clock
+  g.restore();
+}
+function iconSign(n, size = 160) {
+  const sign = makeSign(size, size), { g } = sign, r = size / 2;
+  // The flame has a hole cut in it, so draw the picture on its own first
+  const pic = document.createElement('canvas'); pic.width = pic.height = size; drawIcon(pic.getContext('2d'), n, r, r, r * 0.68);
+  g.fillStyle = INK; g.beginPath(); g.arc(r, r, r * 0.98, 0, 7); g.fill();
+  g.fillStyle = SPELLS[n].css; g.beginPath(); g.arc(r, r, r * 0.88, 0, 7); g.fill();
+  g.drawImage(pic, 0, 0);
+  return sign;
+}
+const ICONS = SPELLS.map((_, i) => iconSign(i));
+for (const side of SIDES) { // a picture floats over the spell in your hand
+  const badge = myHands[side].badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: ICONS[0].texture, transparent: true, depthWrite: false }));
+  badge.scale.set(0.06, 0.06, 1);
+  badge.visible = false;
+  scene.add(badge);
+}
+
 // ----- The spell wheel -----
-const wheel = new THREE.Group();
-scene.add(wheel);
+// Each hand has its own spell. Every slice shows a colour, a picture and a name, and the middle says what it does.
+const WHEEL_PIXELS = 1024;
+const wheelSign = makeSign(WHEEL_PIXELS, WHEEL_PIXELS);
+const wheel = part(new THREE.PlaneGeometry(0.4, 0.4), new THREE.MeshBasicMaterial({ map: wheelSign.texture, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+wheel.renderOrder = 900;
 wheel.visible = false;
-const WHEEL_SIZE = 0.13;
-const wheelOrbs = SPELLS.map((s, i) => {
-  const a = i / SPELLS.length * Math.PI * 2, orb = part(new THREE.SphereGeometry(0.03, 16, 12), new THREE.MeshBasicMaterial({ color: s.color }), wheel);
-  orb.position.set(Math.sin(a) * WHEEL_SIZE, Math.cos(a) * WHEEL_SIZE, 0);
-  return orb;
-});
-const wheelSign = makeSign(384, 96);
-const wheelLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: wheelSign.texture, transparent: true, depthWrite: false }));
-wheelLabel.scale.set(0.17, 0.0425, 1);
-wheel.add(wheelLabel);
-let wheelPick = -1, wheelText = '';
+let wheelPick = -1, wheelDrawn = '', wheelHand = null;
+function drawWheel(hand) {
+  const now = hand.spell, shown = wheelPick < 0 ? now : wheelPick, key = hand.side + now + wheelPick;
+  if (key === wheelDrawn) return;
+  wheelDrawn = key;
+  const { g, texture } = wheelSign, C = WHEEL_PIXELS / 2, n = SPELLS.length, slice = Math.PI * 2 / n;
+  g.clearRect(0, 0, WHEEL_PIXELS, WHEEL_PIXELS);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(29,23,20,0.82)'; g.beginPath(); g.arc(C, C, 474, 0, 7); g.fill();
+  SPELLS.forEach((s, i) => {
+    const middle = i * slice - Math.PI / 2, on = i === shown, far = on ? 508 : 462, near = 200, gap = 0.022;
+    g.beginPath(); g.arc(C, C, far, middle - slice / 2 + gap, middle + slice / 2 - gap); g.arc(C, C, near, middle + slice / 2 - gap * 2, middle - slice / 2 + gap * 2, true); g.closePath();
+    g.fillStyle = s.css; g.globalAlpha = on ? 1 : 0.62; g.fill(); g.globalAlpha = 1;
+    if (on) { g.strokeStyle = '#ffffff'; g.lineWidth = 12; g.stroke(); }
+    const x = C + Math.cos(middle) * (on ? 356 : 332), y = C + Math.sin(middle) * (on ? 356 : 332);
+    const pic = ICONS[i].pic ??= (() => { const c = document.createElement('canvas'); c.width = c.height = 200; drawIcon(c.getContext('2d'), i, 100, 100, 92); return c; })();
+    const size = on ? 156 : 128;
+    g.drawImage(pic, x - size / 2, y - size / 2 - 26, size, size);
+    g.fillStyle = INK; g.font = '800 ' + (on ? 42 : 36) + 'px system-ui, sans-serif'; g.fillText(s.name, x, y + (on ? 78 : 64), 206);
+  });
+  g.fillStyle = '#2b221c'; g.beginPath(); g.arc(C, C, 186, 0, 7); g.fill();
+  g.strokeStyle = SPELLS[shown].css; g.lineWidth = 10; g.stroke();
+  g.fillStyle = '#ffffff'; g.font = '800 50px system-ui, sans-serif'; g.fillText(SPELLS[shown].name, C, C - 48, 320);
+  g.font = '600 33px system-ui, sans-serif'; SPELLS[shown].about.forEach((line, i) => g.fillText(line, C, C + 8 + i * 40, 330));
+  g.fillStyle = '#d8c7a6'; g.font = '600 28px system-ui, sans-serif'; g.fillText(hand.side + ' hand', C, C + 122);
+  texture.needsUpdate = true;
+}
 function openWheel(hand) {
+  wheelHand = hand;
   wheel.visible = true;
   wheelPick = -1;
-  wheel.position.copy(hand.pos).add(V(0, 0.03, 0));
-  wheel.quaternion.copy(camera.getWorldQuaternion(Q()));
+  const look = camera.getWorldQuaternion(Q());
+  wheel.position.copy(hand.pos).add(V(0, 0.09, -0.06).applyQuaternion(look));
+  wheel.quaternion.copy(look);
+  wheel.from = V().copy(hand.pos);
+  drawWheel(hand);
+  sound('page', hand.pos);
 }
-// stickX and stickY choose too, as well as moving your hand
+// The stick on that hand chooses too, as well as moving your hand
 function updateWheel(hand, stickX, stickY) {
-  const move = V().subVectors(hand.pos, wheel.position).add(V(0, 0.03, 0)).applyQuaternion(Q().copy(wheel.quaternion).invert());
+  if (wheelHand !== hand) return;
+  const move = V().subVectors(hand.pos, wheel.from).applyQuaternion(Q().copy(wheel.quaternion).invert());
   if (Math.hypot(stickX, stickY) > 0.5) move.set(stickX, -stickY, 0);
   else if (Math.hypot(move.x, move.y) < 0.045) move.set(0, 0, 0);
   const pick = move.x || move.y ? Math.round(Math.atan2(move.x, move.y) / (Math.PI * 2) * SPELLS.length + SPELLS.length) % SPELLS.length : -1;
   if (pick !== wheelPick && pick >= 0) buzz(hand, 0.3, 25);
   wheelPick = pick;
-  wheelOrbs.forEach((o, i) => o.scale.setScalar(i === pick ? 1.55 : i === spell ? 1.15 : 0.85));
-  const text = SPELLS[pick < 0 ? spell : pick].name;
-  if (text !== wheelText) {
-    wheelText = text;
-    const { g, texture } = wheelSign;
-    g.clearRect(0, 0, 384, 96);
-    g.fillStyle = 'rgba(34,28,24,0.8)'; g.fillRect(0, 0, 384, 96);
-    g.fillStyle = '#fff'; g.font = '700 56px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(text, 192, 50);
-    texture.needsUpdate = true;
+  drawWheel(hand);
+}
+function closeWheel(hand) {
+  if (wheelHand !== hand) return;
+  wheel.visible = false;
+  wheelHand = null;
+  chooseSpell(wheelPick >= 0 ? wheelPick : hand.spell + 1, hand.side); // a quick tap goes to the next spell
+}
+
+// ===== MIXING SPELLS =====
+// Charge a spell in each hand, bring them together, then let go of both triggers.
+// from: the two spells. kind: how it works. r: size, hit: damage, flags: what it does to people, rest: seconds to recharge
+const COMBOS = [
+  { from: [0, 1], name: 'Fire tornado', kind: 'zone', r: 1.6, time: 5, tick: 0.4, hit: 9, flags: 0, pull: 1.6, move: 1.3, spin: true, rest: 6, about: 'A burning whirlwind' },
+  { from: [0, 2], name: 'Plasma ball', kind: 'ball', r: 2.2, speed: 5, hit: 55, flags: KNOCK, zap: 14, rest: 5, about: 'Shocks as it flies, then explodes' },
+  { from: [0, 3], name: 'Steam blast', kind: 'cone', r: 5.5, wide: 0.6, hit: 16, blunt: 34, flags: KNOCK, rest: 4, about: 'A dazing cloud in front of you' },
+  { from: [0, 4], name: 'Meteor', kind: 'meteor', r: 2.4, wait: 0.9, hit: 85, flags: KNOCK, rest: 7, about: 'Drops where you point' },
+  { from: [0, 5], name: 'Phoenix', kind: 'ring', r: 3.4, hit: 26, flags: KNOCK, heal: 45, rest: 8, about: 'Burns enemies, heals friends' },
+  { from: [0, 6], name: 'Time bomb', kind: 'meteor', r: 3.2, wait: 3, hit: 95, flags: KNOCK, bomb: true, rest: 8, about: 'Goes off after three seconds' },
+  { from: [1, 2], name: 'Thunderstorm', kind: 'zone', r: 3.6, time: 5, tick: 0.55, hit: 17, flags: SHOCK, strikes: true, rest: 7, about: 'Lightning strikes around it' },
+  { from: [1, 3], name: 'Blizzard', kind: 'zone', r: 2.8, time: 4, tick: 0.9, hit: 6, flags: FREEZE, spin: true, rest: 7, about: 'Freezes a whole group' },
+  { from: [1, 4], name: 'Tornado', kind: 'zone', r: 1.7, time: 5, tick: 0.5, hit: 4, flags: LIFT, pull: 2, move: 1.6, spin: true, rest: 6, about: 'Sweeps people into the air' },
+  { from: [1, 5], name: 'Healing wind', kind: 'ring', r: 5, hit: 3, flags: KNOCK, heal: 60, rest: 8, about: 'Heals, and pushes enemies away' },
+  { from: [1, 6], name: 'Haste', kind: 'help', help: 'haste', time: 9, rest: 12, about: 'Run much faster for a while' },
+  { from: [2, 3], name: 'Ice lightning', kind: 'chain', r: 9, count: 5, hit: 15, flags: FREEZE, rest: 7, about: 'Jumps between and freezes five' },
+  { from: [2, 4], name: 'Magnet', kind: 'zone', r: 7, time: 1.4, tick: 0.2, hit: 1, flags: 0, pull: 4, end: { r: 2.4, hit: 30, flags: SHOCK }, rest: 7, about: 'Drags everyone in, then shocks' },
+  { from: [2, 5], name: 'Life drain', kind: 'chain', r: 9, count: 2, hit: 36, flags: 0, drain: 0.7, rest: 6, about: 'Their health becomes yours' },
+  { from: [2, 6], name: 'Lightning step', kind: 'step', r: 4.5, hit: 24, flags: SHOCK, rest: 3, about: 'Flash forward through enemies' },
+  { from: [3, 4], name: 'Ice spikes', kind: 'cone', r: 7, wide: 0.88, hit: 30, flags: LIFT, spikes: true, rest: 5, about: 'A row of ice bursts from the floor' },
+  { from: [3, 5], name: 'Ice armour', kind: 'help', help: 'armour', time: 12, rest: 14, about: 'You take far less damage' },
+  { from: [3, 6], name: 'Deep freeze', kind: 'ring', r: 7, hit: 5, flags: FREEZE, rest: 12, about: 'Freezes everyone near you' },
+  { from: [4, 5], name: 'Guardian', kind: 'help', help: 'guard', time: 25, rest: 25, about: 'Saves you once from being beaten' },
+  { from: [4, 6], name: 'Black hole', kind: 'zone', r: 6, time: 3.2, tick: 0.2, hit: 2, flags: 0, pull: 4.5, spin: true, dark: true, end: { r: 3, hit: 45, flags: KNOCK }, rest: 12, about: 'Pulls everyone in, then bursts' },
+  { from: [5, 6], name: 'Rewind', kind: 'help', help: 'rewind', time: 0.1, rest: 16, about: 'Full health for you and friends' },
+  // The same spell in both hands makes a mega version
+  { from: [0, 0], name: 'Mega fire', kind: 'ball', r: 2.8, speed: 9, hit: 70, flags: KNOCK, rest: 5, about: 'A giant fireball' },
+  { from: [1, 1], name: 'Mega gust', kind: 'ring', r: 6, hit: 10, flags: KNOCK, rest: 5, about: 'Blows everyone away' },
+  { from: [2, 2], name: 'Mega lightning', kind: 'chain', r: 10, count: 8, hit: 30, flags: SHOCK, rest: 7, about: 'Hits everyone in front' },
+  { from: [3, 3], name: 'Mega frost', kind: 'cone', r: 7, wide: 0.55, hit: 16, flags: FREEZE, rest: 6, about: 'Freezes everyone in front' },
+  { from: [4, 4], name: 'Mega lift', kind: 'ring', r: 5.5, hit: 5, flags: LIFT, rest: 6, about: 'Throws everyone into the air' },
+  { from: [5, 5], name: 'Mega heal', kind: 'help', help: 'mend', time: 8, rest: 12, about: 'Heals you and friends over time' },
+  { from: [6, 6], name: 'Mega time stop', kind: 'stop', rest: 5, about: 'Stops time for ten seconds' },
+];
+const comboOf = (a, b) => COMBOS.findIndex((c) => c.from[0] === Math.min(a, b) && c.from[1] === Math.max(a, b));
+const COMBO_CODE = 100; // combos are sent to friends as 100 and up
+const comboRest = COMBOS.map(() => 0);
+const buffs = { haste: 0, armour: 0, guard: 0, mend: 0 };
+const colours = (c) => c.from.map((n) => SPELLS[n].color);
+
+// ----- Joining two spells -----
+let fusion = null; // { combo, grow }
+const fusionOrbs = [0, 1].map(() => part(new THREE.SphereGeometry(0.075, 18, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })));
+for (const o of fusionOrbs) o.visible = false;
+const fusionSign = makeSign(640, 190);
+const fusionLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: fusionSign.texture, transparent: true, depthWrite: false }));
+fusionLabel.scale.set(0.34, 0.101, 1);
+fusionLabel.visible = false;
+scene.add(fusionLabel);
+function drawFusionLabel(c, resting) {
+  const { g, texture } = fusionSign;
+  g.clearRect(0, 0, 640, 190);
+  g.fillStyle = 'rgba(29,23,20,0.85)'; g.fillRect(0, 0, 640, 190);
+  c.from.forEach((n, i) => { g.fillStyle = SPELLS[n].css; g.fillRect(i * 320, 0, 320, 14); });
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#fff'; g.font = '800 68px system-ui, sans-serif'; g.fillText(c.name, 320, 74, 610);
+  g.font = '600 36px system-ui, sans-serif'; g.fillStyle = resting ? '#ffb38a' : '#e9dcc2'; g.fillText(resting ? 'Recharging: ' + Math.ceil(resting) : c.about, 320, 142, 610);
+  texture.needsUpdate = true;
+}
+const orbSpot = (hand) => hand.held ? spellSpot(hand) : V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos);
+function updateFusion(dt) {
+  const { left, right } = myHands, on = (h) => h.trigger > 0.5 && knockedOut <= 0;
+  if (!fusion) {
+    // Both spells are ready and close together
+    if (left.charge >= 1 && right.charge >= 1 && on(left) && on(right) && orbSpot(left).distanceTo(orbSpot(right)) < 0.17) {
+      const n = comboOf(left.spell, right.spell);
+      fusion = { n, grow: 0, at: orbSpot(left).lerp(orbSpot(right), 0.5), left: 0, resting: comboRest[n] };
+      drawFusionLabel(COMBOS[n], comboRest[n]);
+      sound('fuse', fusion.at);
+      burst(fusion.at, colours(COMBOS[n])[0], 14, 1.4); burst(fusion.at, colours(COMBOS[n])[1], 14, 1.4);
+      for (const h of [left, right]) buzz(h, 0.8, 120);
+    }
+  } else {
+    const a = orbSpot(left), b = orbSpot(right), c = COMBOS[fusion.n];
+    fusion.at.copy(a).lerp(b, 0.5);
+    fusion.grow = Math.min(1, fusion.grow + dt / 0.45);
+    const apart = a.distanceTo(b) > 0.65;
+    if (apart || knockedOut > 0) endFusion(); // pulled apart, so it fizzles out
+    else if (!on(left) || !on(right)) {
+      const ready = fusion.grow >= 1, at = V().copy(fusion.at), way = pointing(left).add(pointing(right));
+      if (way.lengthSq() < 0.2) way.set(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(Q()));
+      const n = fusion.n;
+      endFusion();
+      if (ready) castCombo(n, at, way.normalize());
+    } else if (Math.random() < dt * 40) addSpark(V().copy(fusion.at).add(V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.25)), V(0, 0.2, 0), new THREE.Color(colours(c)[Math.random() < 0.5 ? 0 : 1]), 0.35, 0);
+  }
+  const show = !!fusion;
+  fusionLabel.visible = show;
+  fusionOrbs.forEach((o, i) => {
+    o.visible = show;
+    if (!show) return;
+    const spin = performance.now() * 0.009 + i * Math.PI, wide = 0.026 * fusion.grow;
+    o.material.color.set(colours(COMBOS[fusion.n])[i]);
+    o.position.copy(fusion.at).add(V(Math.cos(spin) * wide, Math.sin(spin * 1.3) * wide, Math.sin(spin) * wide));
+    o.scale.setScalar(0.45 + fusion.grow * 0.55);
+  });
+  if (show) fusionLabel.position.copy(fusion.at).add(V(0, 0.17, 0));
+}
+function endFusion() {
+  if (fusion) burst(fusion.at, 0xffffff, 6, 0.8);
+  fusion = null;
+  // Spells that were mixed have been used up. Both hands must let go before charging again
+  for (const side of SIDES) { myHands[side].charge = 0; myHands[side].spent = true; }
+}
+
+// ----- What each mix does -----
+const zones = [], balls = Array.from({ length: 6 }, () => ({ meshes: [0, 1].map(() => part(new THREE.SphereGeometry(0.2, 18, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }))), pos: V(), vel: V(), life: 0, mine: false, c: null, zap: 0 }));
+for (const b of balls) for (const m of b.meshes) m.visible = false;
+const circles = Array.from({ length: 6 }, () => { const m = part(new THREE.TorusGeometry(1, 0.025, 6, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 })); m.rotation.x = Math.PI / 2; m.visible = false; return m; });
+const core = part(new THREE.SphereGeometry(0.32, 20, 14), new THREE.MeshBasicMaterial({ color: 0x150a24 })); // the middle of a black hole
+core.visible = false;
+// The spot on the floor that you are pointing at
+function floorSpot(from, way, far = 7) {
+  // Point roughly at someone and it goes to them
+  const aimed = inFront(from, way, 9, 0.93).find((x) => x.f.id && alive(x.f));
+  if (aimed) return V(aimed.f.pos.x, 0, aimed.f.pos.z);
+  const flat = V(way.x, 0, way.z), t = way.y < -0.08 ? clamp(from.y / -way.y * flat.length(), 1.4, far) : Math.min(far, 4.5);
+  if (flat.lengthSq() < 0.001) flat.set(0, 0, -1);
+  const p = V(from.x, 0, from.z).addScaledVector(flat.normalize(), t);
+  p.x = clamp(p.x, -ARENA + 0.5, ARENA - 0.5); p.z = clamp(p.z, -ARENA + 0.5, ARENA - 0.5);
+  return p;
+}
+function castCombo(n, from, way) {
+  const c = COMBOS[n], hands = [myHands.left, myHands.right];
+  if (comboRest[n] > 0) { for (const h of hands) buzz(h, 0.2, 220); return; }
+  if (c.kind === 'stop') {
+    if (stopped > 0 || stopRest > 0) { for (const h of hands) buzz(h, 0.2, 220); return; }
+    stopTime(10);
+    return;
+  }
+  comboRest[n] = c.rest / mine().charge;
+  for (const h of hands) buzz(h, 1, 180);
+  const end = c.kind === 'zone' || c.kind === 'meteor' ? floorSpot(from, way) : c.kind === 'step' ? stepSpot(way, c.r) : V().copy(from).addScaledVector(way, 6);
+  if (c.kind === 'chain') { chain(c, from, way, n); return; }
+  showCombo(n, from, way, true, end);
+  send({ t: 'cast', k: COMBO_CODE + n, p: pack(from), v: pack(way), to: pack(end) });
+}
+// Everyone sees this. Only the caster's game (mine) works out who gets hit
+function showCombo(n, from, way, isMine, end) {
+  const c = COMBOS[n], [one, two] = colours(c);
+  if (c.kind === 'zone') { zones.push({ c, at: V().copy(end), way: V(way.x, 0, way.z).normalize(), life: c.time, tick: 0.15, mine: isMine, age: 0 }); sound('gust', end); }
+  else if (c.kind === 'meteor') { zones.push({ c, at: V().copy(end), way: V(), life: c.wait, tick: 99, mine: isMine, age: 0, falling: true }); sound(c.bomb ? 'page' : 'fire', end); }
+  else if (c.kind === 'ball') {
+    const b = balls.find((x) => x.life <= 0);
+    if (!b) return;
+    b.pos.copy(from).addScaledVector(way, 0.25); b.vel.copy(way).multiplyScalar(c.speed);
+    Object.assign(b, { life: 4, mine: isMine, c, zap: 0.2 });
+    sound('fire', from);
+  } else if (c.kind === 'cone') {
+    sound(c.spikes ? 'ice' : 'gust', from);
+    for (let i = 1; i < 12; i++) {
+      const d = i / 11 * c.r, spread = d * (1 - c.wide);
+      for (let k = 0; k < 4; k++) { const p = V().copy(from).addScaledVector(way, d).add(V((Math.random() - 0.5) * spread * 2, (Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread * 2)); if (c.spikes) p.y = 0.1; burst(p, k % 2 ? one : two, 2, c.spikes ? 2.6 : 1); }
+    }
+    if (c.spikes) for (let i = 1; i < 8; i++) spike(V(from.x, 0, from.z).addScaledVector(V(way.x, 0, way.z).normalize(), i * 0.85), i * 0.05);
+    if (isMine) for (const { f, to } of inFront(from, way, c.r, c.wide)) strike(f, c, to);
+  } else if (c.kind === 'ring') {
+    sound('gust', from);
+    for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2, out = V(Math.sin(a), 0, Math.cos(a)); addSpark(V(from.x, 0.3 + (i % 3) * 0.45, from.z).addScaledVector(out, 0.4), out.multiplyScalar(c.r * 1.6), new THREE.Color(i % 2 ? one : two), 0.55, 0); }
+    if (isMine) for (const f of fighters) { const to = V(f.pos.x - from.x, 0, f.pos.z - from.z); if (f.state !== 'off' && to.length() < c.r) strike(f, c, to); }
+    if (c.heal) healNear(from, c.r + 1, c.heal);
+  } else if (c.kind === 'help') {
+    sound('heal', from);
+    for (let i = 0; i < 34; i++) { const a = i / 34 * Math.PI * 4; addSpark(V(from.x + Math.sin(a) * 0.9, 0.1 + i * 0.05, from.z + Math.cos(a) * 0.9), V(0, 0.8, 0), new THREE.Color(i % 2 ? one : two), 0.9, 0); }
+    if (eyePos.distanceTo(V(from.x, eyePos.y, from.z)) < 3.5 && knockedOut <= 0) { if (c.help === 'rewind') myHealth = 100; else buffs[c.help] = c.time; }
+  } else if (c.kind === 'step') {
+    sound('zap', from);
+    const line = V(end.x - from.x, 0, end.z - from.z);
+    for (let i = 0; i <= 40; i++) addSpark(V(from.x, 0.3 + Math.random() * 1.3, from.z).addScaledVector(line, i / 40), V(), new THREE.Color(i % 2 ? one : two), 0.35 + Math.random() * 0.3, 0);
+    if (isMine) {
+      const start = V(from.x, 0, from.z), len2 = line.lengthSq() || 1;
+      for (const f of fighters) { const t = clamp(V(f.pos.x, 0, f.pos.z).sub(start).dot(line) / len2, 0, 1); if (f.state !== 'off' && V().copy(start).addScaledVector(line, t).distanceTo(V(f.pos.x, 0, f.pos.z)) < 0.8) strike(f, c, line); }
+      player.position.x += end.x - eyePos.x; player.position.z += end.z - eyePos.z;
+      myHands.left.fresh = myHands.right.fresh = true;
+    }
   }
 }
-function closeWheel() {
-  wheel.visible = false;
-  chooseSpell(wheelPick >= 0 ? wheelPick : spell + 1); // a quick tap goes to the next spell
+function strike(f, c, to, power = 3.6) {
+  let flags = c.flags;
+  if (floppy(f)) flags &= ~(LIFT | KNOCK | FREEZE | SHOCK); // already off their feet
+  hurtFighter(f, { dir: V(to.x, 0, to.z), power: flags & KNOCK ? power : 1, damage: c.hit * mine().spell, blunt: c.blunt || 0, flags });
+}
+function healNear(from, r, amount) { if (eyePos.distanceTo(V(from.x, eyePos.y, from.z)) < r && knockedOut <= 0) myHealth = Math.min(100, myHealth + amount); }
+// Lightning that jumps from person to person
+function chain(c, from, way, n) {
+  const list = inFront(from, way, c.r, 0.55).filter((x) => x.f.id && alive(x.f)).slice(0, c.count);
+  let last = V().copy(from);
+  if (!list.length) { const end = V().copy(from).addScaledVector(way, 6); launch(c.from[0] === 2 ? 2 : 2, from, way, true, end); send({ t: 'cast', k: 2, p: pack(from), v: pack(way), to: pack(end) }); }
+  for (const { f, to } of list) {
+    const at = V().copy(f.neck).add(V(0, -0.15, 0));
+    launch(2, last, way, true, at); send({ t: 'cast', k: 2, p: pack(last), v: pack(way), to: pack(at) });
+    burst(at, SPELLS[c.from[1]].color, 14, 2);
+    strike(f, c, to);
+    if (c.drain) { myHealth = Math.min(100, myHealth + c.hit * c.drain); for (let i = 0; i < 14; i++) addSpark(V().copy(at).lerp(from, Math.random() * 0.2), V().subVectors(from, at).multiplyScalar(1.6), new THREE.Color(SPELLS[5].color), 0.55, 0); }
+    last = at;
+  }
+}
+// How far you can flash forward without ending up inside something
+function stepSpot(way, far) {
+  const flat = V(way.x, 0, way.z).normalize(), p = V(eyePos.x, 0, eyePos.z);
+  for (let d = 0.25; d <= far; d += 0.25) { const next = V(eyePos.x, 0, eyePos.z).addScaledVector(flat, d), fixed = V().copy(next); keepOutOfTables(fixed, 0.3); if (fixed.distanceTo(next) < 0.05) p.copy(next); }
+  return p.setY(0.01);
+}
+const spikes = Array.from({ length: 14 }, () => { const m = part(loft([[-0.1, 0.17], [0.3, 0.13], [0.75, 0.06], [1, 0.002]], 6), toon({ color: 0x9be2ff })); m.visible = false; return { m, age: 9, wait: 0 }; });
+let nextSpike = 0;
+function spike(at, wait) { const s = spikes[nextSpike++ % spikes.length]; s.m.position.copy(at); s.m.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 3, (Math.random() - 0.5) * 0.5); s.age = -wait; }
+function lightningDown(at) { for (let i = 0; i < 34; i++) addSpark(V(at.x + (Math.random() - 0.5) * 0.12 + Math.sin(i) * 0.05, i * 0.13, at.z + (Math.random() - 0.5) * 0.12), V(), new THREE.Color(i % 3 ? 0xffee58 : 0xffffff), 0.16 + Math.random() * 0.12, 0); burst(at, 0xffee58, 10, 3); sound('zap', at); }
+
+function blast(z, r, hit, flags) {
+  const [one, two] = colours(z.c), at = V(z.at.x, 0.4, z.at.z);
+  burst(at, one, 45, 6); burst(at, two, 30, 4.5);
+  sound('boom', at);
+  if (!z.mine) return;
+  for (const f of fighters) { const to = V(f.pos.x - z.at.x, 0, f.pos.z - z.at.z), d = to.length(); if (f.state !== 'off' && d < r) strike(f, { ...z.c, flags, hit: hit * (d < r * 0.5 ? 1 : 0.6) }, d > 0.1 ? to : V(0, 0, 1)); }
+  if (net.mode !== 'client') for (const o of objects) { const to = V().subVectors(o.pos, z.at), d = to.length(); if (!o.heldBy && !o.stuck && !parked(o) && d < r) o.vel.add(to.divideScalar(d || 1).multiplyScalar(4)).add(V(0, 3, 0)); }
+}
+function updateCombos(dt, real) {
+  for (let i = 0; i < comboRest.length; i++) comboRest[i] = Math.max(0, comboRest[i] - real);
+  for (const k in buffs) buffs[k] = Math.max(0, buffs[k] - real);
+  if (buffs.mend > 0 && knockedOut <= 0) myHealth = Math.min(100, myHealth + 12 * real);
+  // A little glow at your feet shows that you have help
+  if (Math.random() < real * 12) for (const [k, color] of [['haste', 0xd6f6ff], ['armour', 0x58b8ff], ['guard', 0xffe08a], ['mend', 0x5fe07a]]) if (buffs[k] > 0) addSpark(V(eyePos.x + (Math.random() - 0.5) * 0.8, 0.05, eyePos.z + (Math.random() - 0.5) * 0.8), V(0, 0.7, 0), new THREE.Color(color), 0.7, 0);
+  core.visible = false;
+  for (const m of circles) m.visible = false;
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i], c = z.c, [one, two] = colours(c);
+    z.life -= dt; z.age += dt; z.tick -= dt;
+    if (c.move && dt > 0) { z.at.addScaledVector(z.way, c.move * dt); z.at.x = clamp(z.at.x, -ARENA + 0.4, ARENA - 0.4); z.at.z = clamp(z.at.z, -ARENA + 0.4, ARENA - 0.4); }
+    const ring = circles[i];
+    if (ring) { ring.visible = true; ring.position.set(z.at.x, 0.03, z.at.z); ring.scale.setScalar(z.falling ? c.r * (0.4 + 0.6 * Math.min(1, z.age / c.wait)) : c.r); ring.material.color.set(z.falling && c.bomb && z.age * 4 % 1 < 0.5 ? 0xffffff : one); }
+    if (z.falling) {
+      const b = z.rock ??= part(new THREE.SphereGeometry(c.bomb ? 0.16 : 0.42, 16, 12), new THREE.MeshBasicMaterial({ color: c.bomb ? 0x3a2f28 : 0xff7a2a }));
+      const left = Math.max(0, z.life) / c.wait;
+      b.position.set(z.at.x - (c.bomb ? 0 : left * 3), c.bomb ? 0.16 : 0.3 + left * 9, z.at.z);
+      if (dt > 0) burst(b.position, Math.random() < 0.5 ? one : two, c.bomb ? 1 : 3, 0.8);
+      if (z.life <= 0) { scene.remove(b); blast(z, c.r, c.hit, c.flags); zones.splice(i, 1); }
+      continue;
+    }
+    if (dt > 0) for (let k = 0; k < (c.r > 3 ? 4 : 3); k++) {
+      const a = Math.random() * 7 + z.age * 6, h = Math.random() * (c.spin ? 2.6 : 0.4), r = c.spin && !c.dark ? c.r * (0.25 + h * 0.28) : c.r * (0.4 + Math.random() * 0.6), out = V(Math.sin(a), 0, Math.cos(a));
+      const at = V(z.at.x, c.strikes ? 3 + Math.random() * 0.4 : h, z.at.z).addScaledVector(out, r), round = V(out.z, 0.25, -out.x).multiplyScalar(c.spin ? 3.2 : 0.4);
+      if (c.pull > 2) round.addScaledVector(out, -r * 1.7);
+      addSpark(at, round, new THREE.Color(k % 2 ? one : two), 0.45, 0);
+    }
+    if (c.dark) { core.visible = true; core.position.set(z.at.x, 1.1, z.at.z); core.scale.setScalar(Math.min(1, z.age * 2) * (1 + Math.sin(z.age * 20) * 0.06)); }
+    if (z.tick <= 0) {
+      z.tick = c.tick;
+      const inside = fighters.filter((f) => f.state !== 'off' && Math.hypot(f.pos.x - z.at.x, f.pos.z - z.at.z) < c.r);
+      if (c.strikes) { const f = inside.filter((x) => x.id && alive(x))[Math.floor(Math.random() * 3)] ?? inside[0], a = Math.random() * 7, at = f ? V(f.pos.x, 0, f.pos.z) : V(z.at.x + Math.sin(a) * c.r * 0.6, 0, z.at.z + Math.cos(a) * c.r * 0.6); lightningDown(at); if (z.mine && f) strike(f, c, V(Math.sin(a), 0, Math.cos(a))); }
+      else if (z.mine) for (const f of inside) {
+        const to = V(z.at.x - f.pos.x, 0, z.at.z - f.pos.z), d = to.length();
+        if (c.pull && d > 0.5) hurtFighter(f, { dir: to, power: c.pull * 0.45, damage: c.hit * mine().spell, flags: d < 1 && !floppy(f) ? c.flags : 0 });
+        else strike(f, c, to.lengthSq() > 0.01 ? to : V(0, 0, 1), 1.4);
+      }
+    }
+    if (z.life <= 0) { if (c.end) blast(z, c.end.r, c.end.hit, c.end.flags); zones.splice(i, 1); }
+  }
+  for (const b of balls) {
+    const on = b.life > 0;
+    if (on && dt > 0) {
+      b.life -= dt; b.zap -= dt;
+      const before = V().copy(b.pos);
+      b.pos.addScaledVector(b.vel, dt);
+      burst(b.pos, colours(b.c)[Math.random() < 0.5 ? 0 : 1], 2, 1);
+      if (b.c.zap && b.zap <= 0) { b.zap = 0.35; const f = fighters.filter((x) => x.id && alive(x) && x.pos.distanceTo(V(b.pos.x, 0, b.pos.z)) < 3)[0]; if (f) { launch(2, b.pos, b.vel, false, V().copy(f.neck)); if (b.mine) hurtFighter(f, { dir: b.vel, power: 1, damage: b.c.zap * mine().spell, flags: SHOCK }); } }
+      let boom = b.life <= 0 || b.pos.y < 0.15 || Math.abs(b.pos.x) > ARENA || Math.abs(b.pos.z) > ARENA;
+      for (const t of tables) if (Math.abs(b.pos.x - t.x) < t.hx && Math.abs(b.pos.z - t.z) < t.hz && b.pos.y < t.height) boom = true;
+      for (const f of fighters) if (f.id && f.state !== 'off' && touchFighter(f, before, b.pos, 0.2)) boom = true;
+      if (boom) { b.life = 0; blast({ c: b.c, at: b.pos, mine: b.mine }, b.c.r, b.c.hit, b.c.flags); }
+    }
+    b.meshes.forEach((m, i) => { m.visible = b.life > 0; const a = performance.now() * 0.012 + i * Math.PI; if (m.visible) { m.material.color.set(colours(b.c)[i]); m.position.copy(b.pos).add(V(Math.cos(a) * 0.07, Math.sin(a) * 0.07, 0)); } });
+  }
+  for (const s of spikes) {
+    s.age += dt;
+    s.m.visible = s.age > 0 && s.age < 1.6;
+    if (s.m.visible) { const k = s.age < 0.12 ? s.age / 0.12 : s.age > 1.2 ? (1.6 - s.age) / 0.4 : 1; s.m.scale.set(1, Math.max(0.01, k), 1); }
+  }
 }
 
 // ===== KINDS OF ENEMY =====
@@ -3174,11 +3539,11 @@ const STOP_TIME = 6, STOP_REST = 18;
 let stopped = 0, stopRest = 0, ripple = 0;
 const rippleMesh = part(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0, side: THREE.BackSide, depthWrite: false, fog: false }));
 rippleMesh.visible = false;
-function stopTime(at) { // the host decides, so it is the same for everyone
-  if (net.mode === 'client') { send({ t: 'stop' }); return; }
+function stopTime(long = STOP_TIME) { // the host decides, so it is the same for everyone
+  if (net.mode === 'client') { send({ t: 'stop', l: long }); return; }
   if (stopped > 0 || stopRest > 0) return;
-  stopped = STOP_TIME;
-  stopRest = STOP_TIME + STOP_REST;
+  stopped = long;
+  stopRest = long + STOP_REST;
 }
 let wasStopped = false;
 function updateTimeStop(dt) {
@@ -3203,8 +3568,6 @@ function updateTimeStop(dt) {
 
 // ===== FIGHTERS: the training partner (number 0) and the enemies =====
 const ZONES = ['body', 'head', 'armL', 'armR', 'legL', 'legR'];
-// What a hit can do, added together: knock over, freeze, lift into the air, shock, sharp blade
-const KNOCK = 1, FREEZE = 2, LIFT = 4, SHOCK = 8, SHARP = 16, HIGH = 32; // high up on an arm or leg
 function makeFighter(id, type) {
   const f = { id, typeId: -1, type: { name: 'Partner', style: 'melee', reach: 1, hurt: 0, windup: 1, poise: 1.1 }, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
@@ -3743,10 +4106,10 @@ function movePlayer(x, y, dt) {
   forward.normalize();
   right.crossVectors(forward, UP);
   const eye = camera.getWorldPosition(V()), goal = V().copy(eye);
-  goal.addScaledVector(forward, -y * MOVE_SPEED * mine().speed * dt).addScaledVector(right, x * MOVE_SPEED * mine().speed * dt);
+  goal.addScaledVector(forward, -y * MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt).addScaledVector(right, x * MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt);
   keepOutOfTables(goal, 0.15);
   // Never shove the view further than a normal step
-  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * mine().speed * dt;
+  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt;
   if (step.length() > most) step.multiplyScalar(most / step.length());
   player.position.add(step);
 }
@@ -3775,13 +4138,17 @@ let readyToTurn = true, wasPressed = {};
 function updateVR(dt) {
   if (knockedOut > 0) return;
   const left = myHands.left, right = myHands.right;
-  movePlayer(left.input.x, left.input.y, dt);
+  const lb = left.source?.gamepad?.buttons, rb = right.source?.gamepad?.buttons;
+  const heightMode = !left.source?.hand && !!lb?.[4]?.pressed; // X
+  if (!left.input.wheel && !heightMode) movePlayer(left.input.x, left.input.y, dt);
 
-  // Hold B (or pinch with your right middle finger) for the spell wheel
-  if (right.input.wheel && !right.wasWheel) openWheel(right);
-  if (right.input.wheel) updateWheel(right, right.input.x, right.input.y);
-  if (!right.input.wheel && right.wasWheel) { closeWheel(); readyToTurn = false; }
-  right.wasWheel = right.input.wheel;
+  // Hold B or Y for that hand's spell wheel (or pinch: right middle finger, left ring finger)
+  for (const hand of [right, left]) {
+    if (hand.input.wheel && !hand.wasWheel) openWheel(hand);
+    if (hand.input.wheel) updateWheel(hand, hand.input.x, hand.input.y);
+    if (!hand.input.wheel && hand.wasWheel) { closeWheel(hand); if (hand === right) readyToTurn = false; }
+    hand.wasWheel = hand.input.wheel;
+  }
   if (left.input.kick && !left.wasKick) kick();
   left.wasKick = left.input.kick;
 
@@ -3789,13 +4156,11 @@ function updateVR(dt) {
   if (readyToTurn && Math.abs(turn) > 0.7) { turnPlayer(-Math.sign(turn) * rad(SNAP_TURN)); readyToTurn = false; }
   else if (Math.abs(right.input.x) < 0.3) readyToTurn = true;
 
-  // Hold Y to get taller, X to get shorter, or press both to go back to normal
-  const lb = left.source?.gamepad?.buttons, rb = right.source?.gamepad?.buttons;
-  const shorter = !left.source?.hand && !!lb?.[4]?.pressed, taller = !left.source?.hand && !!lb?.[5]?.pressed;
-  if (shorter && taller) setHeight(0);
-  else if (shorter || taller) {
+  // Hold X and push the left stick up or down to change height. X and a click goes back to normal
+  if (heightMode && lb[3]?.pressed) setHeight(0);
+  else if (heightMode && Math.abs(left.input.y) > 0.3) {
     const old = height;
-    setHeight(height + (taller ? 1 : -1) * HEIGHT_SPEED * dt);
+    setHeight(height - left.input.y * HEIGHT_SPEED * dt);
     if (Math.floor(old * 20) !== Math.floor(height * 20)) buzz(left, 0.25, 20); // a small tick every 5 cm
   }
   // A resets the items, clicking the right stick is slow motion
@@ -3843,16 +4208,23 @@ const spellSpot = (hand) => hand.held ? V(0, WEAPONS.staff.blade[1], 0).applyQua
 function updateSpellHand(hand, trigger, dt) {
   // Hold the trigger with an empty hand to charge a spell, let go to cast it
   const orb = hand.orb;
-  if (trigger > 0.5 && !hand.reading && !hand.hold && canCast(hand) && (!hand.wasGripping || hand.held) && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55 * mine().charge);
+  hand.trigger = trigger;
+  if (trigger <= 0.5) hand.spent = false;
+  if (fusion) { orb.visible = hand.badge.visible = false; return; } // see updateFusion
+  if (trigger > 0.5 && !hand.spent && !hand.reading && !hand.hold && canCast(hand) && (!hand.wasGripping || hand.held) && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55 * mine().charge);
   else if (hand.charge > 0) {
     if (hand.charge >= 1 && trigger <= 0.5 && canCast(hand) && knockedOut <= 0) cast(hand, spellSpot(hand).addScaledVector(pointing(hand), 0.12), pointing(hand));
     hand.charge = 0;
   }
   orb.visible = hand.charge > 0.05;
+  hand.badge.visible = orb.visible;
   if (!orb.visible) return;
   orb.position.copy(hand.held ? spellSpot(hand) : V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos));
   orb.scale.setScalar(hand.charge * (1 + Math.sin(performance.now() * 0.02) * 0.08));
-  orb.material.color.set(SPELLS[spell].color);
+  orb.material.color.set(SPELLS[hand.spell].color);
+  hand.badge.material.map = ICONS[hand.spell].texture;
+  hand.badge.position.copy(orb.position).add(V(0, 0.095, 0));
+  hand.badge.scale.setScalar(0.03 + 0.035 * hand.charge);
 }
 
 function updatePlayer(dt) {
@@ -3907,6 +4279,7 @@ function updatePlayer(dt) {
     if (hand.hold) curls = [0.5, 0.62, 0.62, 0.62, 0.62];
     curlFingers(me.arms[side].hand, curls, dt, hand.held || hand.hold ? null : bends);
   }
+  updateFusion(dt);
   lastSpot.copy(player.position);
 
   poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw), yaw: myYaw, headQuat, hands: myHands }, dt);
@@ -4060,7 +4433,7 @@ function hostHears(id, m) {
   else if (m.t === 'sever' && e && LIMBS[m.z] && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) { const v = vec(m.v); sever(e, m.z, v ? v.normalize() : V(0, 0, 1)); }
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
   else if (m.t === 'rule') useRule(m.a);
-  else if (m.t === 'stop') stopTime();
+  else if (m.t === 'stop') stopTime(m.l === 10 ? 10 : STOP_TIME);
   else if (m.t === 'lift' && flipTables[m.i] && Number.isFinite(m.a)) { const t = flipTables[m.i]; t.lift = clamp(m.a, 0, TIPPED); t.lifted = 0.25; if (t.angle < 0.05) t.dir = m.d < 0 ? -1 : 1; }
   else if (m.t === 'shove') { const p = vec(m.p), v = vec(m.v); if (p && v) shoveObjects(p, v.normalize()); }
   else if (m.t === 'wave' && mapNumber > 0) { gongSwing = 1; sound('gong', GONG); gongRung(); }
@@ -4077,6 +4450,7 @@ function hearMark(m) {
 function hearCast(m) {
   const p = vec(m.p), v = vec(m.v), end = vec(m.to);
   if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && SPELLS[m.k]) launch(m.k, p, v.normalize(), false, end);
+  else if (p && v && end && v.length() > 0.1 && p.distanceTo(end) < 15 && COMBOS[m.k - COMBO_CODE]) showCombo(m.k - COMBO_CODE, p, v.normalize(), false, end);
 }
 function clientHears(m) {
   if (!m || typeof m !== 'object') return;
@@ -4333,6 +4707,7 @@ function screenCast() {
   if (renderer.xr.isPresenting || knockedOut > 0 || castRest > 0) return;
   castRest = 0.7 / mine().charge;
   const look = camera.getWorldDirection(V());
+  if (mixed !== null) { castCombo(mixed, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look); return; }
   cast(myHands.left, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look);
 }
 let viewMode = 0; // 0: through your eyes, 1: from behind, 2: from the front
@@ -4393,15 +4768,35 @@ on('mute', () => {
   playAmbience(bedName);
 });
 // The spell wheel on a phone or computer
-SPELLS.forEach((s, i) => {
-  const b = document.createElement('button'), a = i / SPELLS.length * Math.PI * 2;
-  b.textContent = s.name; b.style.borderColor = s.css;
-  b.style.left = Math.sin(a) * 118 + 'px'; b.style.top = -Math.cos(a) * 118 + 'px';
-  b.addEventListener('click', () => chooseSpell(i));
+let mixing = null; // null: off, [] or [first spell]: choosing two to mix
+const wheelButtons = SPELLS.map((s, i) => {
+  const b = document.createElement('button'), a = i / SPELLS.length * Math.PI * 2, img = document.createElement('img');
+  img.src = ICONS[i].canvas.toDataURL(); img.alt = '';
+  b.append(img, s.name);
+  b.style.left = Math.sin(a) * 138 + 'px'; b.style.top = -Math.cos(a) * 146 + 'px';
+  b.addEventListener('click', (e) => {
+    if (!mixing) { chooseSpell(i); return; }
+    mixing.push(i);
+    if (mixing.length === 2) { const n = comboOf(mixing[0], mixing[1]); chooseSpell(mixing[0]); mixed = n; mixing = null; showSpell(); return; }
+    e.stopPropagation(); // keep the wheel open for the second one
+    showMixing();
+  });
   $('wheel').firstChild.append(b);
+  return b;
 });
-on('spell', () => { $('wheel').hidden = false; });
-on('wheel', () => { $('wheel').hidden = true; });
+const mixButton = document.createElement('button');
+mixButton.id = 'mix';
+mixButton.addEventListener('click', (e) => { e.stopPropagation(); mixing = mixing ? null : []; showMixing(); });
+$('wheel').firstChild.append(mixButton);
+function showMixing() {
+  mixButton.textContent = !mixing ? 'Mix two' : mixing.length ? SPELLS[mixing[0]].name + ' + …' : 'Pick two';
+  wheelButtons.forEach((b, i) => {
+    b.classList.toggle('on', mixing ? mixing[0] === i : mixed === null && spell === i);
+    b.lastChild.textContent = mixing?.length ? COMBOS[comboOf(mixing[0], i)].name : SPELLS[i].name; // shows what each one would make
+  });
+}
+on('spell', () => { mixing = null; showMixing(); $('wheel').hidden = false; });
+on('wheel', () => { mixing = null; $('wheel').hidden = true; });
 on('view', () => { viewMode = (viewMode + 1) % 3; closeMenu(); });
 on('reset', resetAll);
 on('shorter', () => changeHeight(-0.05));
@@ -4541,7 +4936,7 @@ function updateText(dt) {
     : waveOn ? 'Wave ' + wave + ': ' + left + (left === 1 ? ' enemy' : ' enemies') + ' left'
     : nextWave > 0 ? (wave ? 'Wave ' + wave + ' cleared! Next one in ' : 'First wave in ') + Math.ceil(nextWave) : 'Hit the gong or use the book to start';
   const names = [myName, ...[...friends.values()].map((f) => f.name)].join(', ');
-  drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Trigger with an empty hand: charge a spell', 'Hold B: spell wheel   Left stick click: kick', 'Y / X: taller / shorter   A: reset   Right stick click: slow']);
+  drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Hold trigger with an empty hand: make a spell', 'Bring two spells together to mix them', 'Hold B or Y: spell wheel   Left stick click: kick']);
   help.textContent = news + (net.mode === 'solo' ? '' : ' · Room ' + net.code);
   if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-7 spells, tap the book';
 }
@@ -4566,6 +4961,7 @@ function update(dt) {
   followStuck();
   updateWounds();
   updateBolts(world);
+  updateCombos(world, dt);
   updatePieces(world);
   updateSprays(world);
   updateSparks(world);
