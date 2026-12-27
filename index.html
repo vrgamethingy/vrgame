@@ -3,26 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>VR Playground</title>
+<title>Ironyard Arena</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc4dd; font-family: system-ui, sans-serif; }
+  :root { --ink: #221c18; --bone: #f3ead9; --ember: #c8501f; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9aa7b3; font-family: system-ui, sans-serif; color: var(--ink); }
   canvas { display: block; touch-action: none; }
-  #help { position: fixed; top: 12px; left: 12px; right: 12px; text-align: center; color: #14303f; font-size: 15px; line-height: 1.4; pointer-events: none; }
+  #top { position: fixed; top: 12px; left: 12px; right: 100px; pointer-events: none; font-size: 15px; line-height: 1.4; }
+  #hp { width: 150px; height: 12px; border-radius: 6px; background: #221c1888; overflow: hidden; margin-bottom: 6px; }
+  #hp div { height: 100%; width: 100%; background: var(--ember); }
   #bar { position: fixed; bottom: 20px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; pointer-events: none; }
-  button { pointer-events: auto; padding: 13px 18px; border: 0; border-radius: 10px; background: #fff; color: #14303f; font: 600 16px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-  #vr { background: #14303f; color: #fff; }
-  #vr:disabled { opacity: .6; cursor: default; }
+  button { pointer-events: auto; min-height: 46px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--bone); color: var(--ink); font: 600 16px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  button.main { background: var(--ember); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #2f6fb0; outline-offset: 2px; }
+  #open { position: fixed; top: 12px; right: 12px; }
+  #menu { position: fixed; inset: 0; background: #221c18b0; display: flex; overflow: auto; padding: 16px; box-sizing: border-box; }
+  #menu[hidden] { display: none; }
+  #card { margin: auto; width: 100%; max-width: 400px; background: var(--bone); border-radius: 16px; padding: 22px; box-sizing: border-box; }
+  #card h1 { margin: 0 0 14px; font-size: 27px; }
+  #card label { display: block; font-weight: 600; margin: 0 0 6px; }
+  #card input { width: 100%; min-width: 0; box-sizing: border-box; height: 46px; padding: 0 12px; border: 2px solid #b9aa92; border-radius: 10px; background: #fff; color: var(--ink); font: 17px system-ui, sans-serif; }
+  #card button { background: #dfd1b8; }
+  #card button.main { background: var(--ember); }
+  .row { display: flex; gap: 8px; margin: 10px 0; }
+  .row button { flex: 1; padding: 0 8px; }
+  #card .wide { width: 100%; margin-bottom: 16px; }
+  #code { text-transform: uppercase; }
+  #status { min-height: 22px; margin: 4px 0 12px; line-height: 1.4; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<div id="help">Loading… (needs internet)</div>
+<div id="top"><div id="hp"><div></div></div><div id="help">Loading… (needs internet)</div></div>
+<button id="open">Menu</button>
 <div id="bar">
   <button id="grab">Grab</button>
-  <button id="punch">Punch</button>
-  <button id="view">View</button>
-  <button id="reset">Reset</button>
-  <button id="vr" disabled>Checking for VR…</button>
+  <button id="attack">Attack</button>
+  <button id="cast">Cast</button>
+  <button id="vr" class="main" disabled>Checking for VR…</button>
 </div>
+<div id="menu"><div id="card">
+  <h1>Ironyard Arena</h1>
+  <label for="name">Username</label>
+  <input id="name" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Not your real name">
+  <div class="row"><button id="play" class="main">Play</button></div>
+  <label for="code">Play with friends</label>
+  <div id="offline">
+    <div class="row"><button id="host">Create a room</button></div>
+    <div class="row"><input id="code" maxlength="5" autocomplete="off" spellcheck="false" placeholder="Room code" aria-label="Room code"><button id="join">Join</button></div>
+  </div>
+  <div id="online" hidden><div class="row"><button id="invite">Copy invite link</button><button id="leave">Leave room</button></div></div>
+  <div id="status" role="status"></div>
+  <label>Game</label>
+  <div class="row"><button id="wave">Start wave</button><button id="spell">Spell: Fire</button></div>
+  <div class="row"><button id="view">Change view</button><button id="reset">Reset items</button></div>
+  <div class="row"><button id="shorter">Height −</button><button id="taller">Height +</button></div>
+</div></div>
 
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -32,31 +68,44 @@
 import * as THREE from 'three';
 
 // ===== SETTINGS: easy things to change =====
-const MOVE_SPEED  = 2.5;   // metres per second
-const SNAP_TURN   = 30;    // degrees per flick of the right stick
-const EYE_HEIGHT  = 1.6;   // metres, only used outside VR
-const DEADZONE    = 0.15;  // ignores tiny stick drift
-const HAND_ROLL   = 75;    // degrees the hands tilt inwards. 0 = palms down, 90 = thumbs up
-const GRAVITY     = 9.8;
-const GRAB_REACH  = 0.14;  // how close your palm must be to an object, in metres
-const PUNCH_SPEED = 1.2;   // how fast a hand must move to count as a punch
-const STUMBLE     = 1.0;   // 2 = stumbles twice as far
-const PLAYER_LOOK = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f80ed, trousers: 0x2d3a4a, shoes: 0xf2f2f2 };
-const PERSON_LOOK = { skin: 0xe8b48c, hair: 0x7a4322, shirt: 0xe2783c, trousers: 0x4d5b48, shoes: 0x33302e };
+const MOVE_SPEED   = 2.5;   // metres per second
+const SNAP_TURN    = 30;    // degrees per flick of the right stick
+const EYE_HEIGHT   = 1.6;   // metres, only used outside VR
+const HEIGHT_SPEED = 0.4;   // metres per second while holding X or Y in VR
+const DEADZONE     = 0.15;  // ignores tiny stick drift
+const HAND_ROLL    = 75;    // degrees the hands tilt inwards. 0 = palms down, 90 = thumbs up
+const GRAVITY      = 9.8;
+const GRAB_REACH   = 0.14;  // how close your palm must be to an object, in metres
+const PULL_REACH   = 8;     // how far away you can pull objects from, in metres
+const PUNCH_SPEED  = 1.2;   // how fast a hand must move to count as a hit
+const STUMBLE      = 1.0;   // 2 = stumbles twice as far
+const MAX_ENEMIES  = 5;     // most enemies at once (up to 5)
+const ENEMY_DAMAGE = 14;    // health lost per hit. You have 100
+const MAX_PLAYERS  = 4;
+const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28 };
+const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
+const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x7a4322, shirt: 0xe2783c, trousers: 0x4d5b48, shoes: 0x33302e };
+const RAIDER_LOOK  = { skin: 0xd9a27c, hair: 0x7d848c, shirt: 0x7a2f2a, trousers: 0x3a3330, shoes: 0x2b2522, helmet: true };
+const BRUTE_LOOK   = { skin: 0xb98663, hair: 0x3d4147, shirt: 0x4a4f57, trousers: 0x2c2a2b, shoes: 0x1f1c1b, helmet: true };
+const GAME_VERSION = 3;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const Q = () => new THREE.Quaternion();
 const UP = V(0, 1, 0);
 const SIDES = ['left', 'right'];
 const sign = { left: -1, right: 1 };
 const clamp = THREE.MathUtils.clamp;
 const rad = THREE.MathUtils.degToRad;
+const $ = (id) => document.getElementById(id);
+const SKY = 0xaab6c0;
+const ARENA = 8; // half the width of the yard
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fc4dd);
-scene.fog = new THREE.Fog(0x9fc4dd, 15, 50);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.8));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 14, 45);
+scene.add(new THREE.HemisphereLight(0xfff4e4, 0x6b6460, 1.9));
+const sun = new THREE.DirectionalLight(0xffe2b8, 1.8);
 sun.position.set(3, 6, 4);
 scene.add(sun);
 
@@ -65,6 +114,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1); // softer edges, smoother on Quest 2
 document.body.prepend(renderer.domElement);
 
 const paint = (color) => new THREE.MeshLambertMaterial({ color });
@@ -73,33 +123,132 @@ function part(geometry, material, parent = scene) {
   parent.add(mesh);
   return mesh;
 }
-const floor = part(new THREE.PlaneGeometry(200, 200), paint(0xdfe7ea));
-floor.rotation.x = -Math.PI / 2;
-floor.position.y = -0.01;
-scene.add(new THREE.GridHelper(200, 200, 0x55707e, 0xa9bac2));
+const addPart = part;
+
+// Joins many small shapes into one, which runs much faster on a headset
+const bakedPaint = new THREE.MeshLambertMaterial({ vertexColors: true });
+function bake(group) {
+  const P = [], N = [], C = [], I = [];
+  const v = V(), n = V();
+  (function walk(o, chain) {
+    for (const child of o.children) {
+      const path = [child, ...chain];
+      if (child.geometry) {
+        const p = child.geometry.attributes.position.array, m = child.geometry.attributes.normal.array;
+        const start = P.length / 3, col = child.material.color;
+        for (let i = 0; i < p.length; i += 3) {
+          v.set(p[i], p[i + 1], p[i + 2]); n.set(m[i], m[i + 1], m[i + 2]);
+          for (const s of path) {
+            v.multiply(s.scale).applyQuaternion(s.quaternion).add(s.position);
+            n.divide(s.scale).applyQuaternion(s.quaternion);
+          }
+          n.normalize();
+          P.push(v.x, v.y, v.z); N.push(n.x, n.y, n.z); C.push(col.r, col.g, col.b);
+        }
+        for (const i of child.geometry.index.array) I.push(start + i);
+      }
+      walk(child, path);
+    }
+  })(group, []);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.setIndex(I);
+  const mesh = new THREE.Mesh(g, bakedPaint);
+  mesh.position.copy(group.position);
+  mesh.quaternion.copy(group.quaternion);
+  return mesh;
+}
 
 // Soft dark circle under things, so you can judge where they are
-function makeShadow(size) {
-  const s = part(new THREE.CircleGeometry(size, 20), new THREE.MeshBasicMaterial({ color: 0x14303f, transparent: true, opacity: 0.22, depthWrite: false }));
+function makeShadow(size, parent = scene) {
+  const s = part(new THREE.CircleGeometry(size, 20), new THREE.MeshBasicMaterial({ color: 0x1c1613, transparent: true, opacity: 0.25, depthWrite: false }), parent);
   s.rotation.x = -Math.PI / 2;
   return s;
 }
 
-// ===== TABLES: solid things that do not move =====
-const tables = [];
-function addTable(x, z, width, depth, height, color) {
-  const top = part(new THREE.BoxGeometry(width, 0.06, depth), paint(color));
-  top.position.set(x, height - 0.03, z);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const leg = part(new THREE.BoxGeometry(0.06, height - 0.06, 0.06), paint(color));
-    leg.position.set(x + sx * (width / 2 - 0.06), (height - 0.06) / 2, z + sz * (depth / 2 - 0.06));
-  }
-  tables.push({ x, z, hx: width / 2, hz: depth / 2, height });
-}
-addTable(-1.5, -0.9, 0.8, 1.3, 0.85, 0x9a6b43);
-addTable(1.5, -0.9, 0.8, 1.3, 0.85, 0x9a6b43);
+// ===== THE YARD =====
+const floor = part(new THREE.PlaneGeometry(80, 80), paint(0xa89a86));
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = -0.01;
+scene.add(new THREE.GridHelper(ARENA * 2, ARENA * 2, 0x85775f, 0x8f826e));
 
-// Pushes a circle (someone's body) out of the tables
+const yard = new THREE.Group();
+const block = (color, w, h, d, x, y, z) => { const b = part(new THREE.BoxGeometry(w, h, d), paint(color), yard); b.position.set(x, y, z); return b; };
+const flames = [];
+function flame(x, y, z) {
+  const f = part(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffa53a }));
+  f.position.set(x, y, z);
+  flames.push(f);
+}
+const STONE = 0x8d8a85, STONE_DARK = 0x75726e;
+for (const s of [-1, 1]) {
+  block(STONE, ARENA * 2 + 1, 3.4, 0.5, 0, 1.7, s * (ARENA + 0.25));
+  block(STONE, 0.5, 3.4, ARENA * 2, s * (ARENA + 0.25), 1.7, 0);
+  for (let i = -ARENA; i <= ARENA; i += 1.6) {
+    block(STONE_DARK, 0.8, 0.5, 0.5, i, 3.65, s * (ARENA + 0.25));
+    block(STONE_DARK, 0.5, 0.5, 0.8, s * (ARENA + 0.25), 3.65, i);
+  }
+  block(STONE_DARK, ARENA * 2, 0.35, 0.12, 0, 0.17, s * (ARENA - 0.06));
+  block(STONE_DARK, 0.12, 0.35, ARENA * 2, s * (ARENA - 0.06), 0.17, 0);
+}
+// Gates, where enemies come in
+const GATES = [[-4.5, -ARENA], [4.5, -ARENA], [-ARENA, -3], [ARENA, -3]];
+for (const [x, z] of GATES) {
+  const side = Math.abs(x) === ARENA;
+  const inwards = side ? -Math.sign(x) : 1;
+  const put = (color, w, h, depth, along, y, out) => side
+    ? block(color, depth, h, w, x + inwards * out, y, z + along) : block(color, w, h, depth, x + along, y, z + inwards * out);
+  put(0x241d19, 1.5, 2.3, 0.1, 0, 1.15, 0.02);
+  put(STONE_DARK, 0.3, 2.6, 0.3, -0.9, 1.3, 0.1);
+  put(STONE_DARK, 0.3, 2.6, 0.3, 0.9, 1.3, 0.1);
+  put(STONE_DARK, 2.1, 0.35, 0.32, 0, 2.6, 0.1);
+  for (let i = -2; i <= 2; i++) put(0x4b4540, 0.05, 2.3, 0.05, i * 0.27, 1.15, 0.1);
+}
+
+// Solid things that do not move
+const tables = [];
+const solidBox = (x, z, hx, hz, height) => tables.push({ x, z, hx, hz, height });
+function addTable(x, z, width, depth, height, color) {
+  block(color, width, 0.06, depth, x, height - 0.03, z);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(color, 0.07, height - 0.06, 0.07, x + sx * (width / 2 - 0.06), (height - 0.06) / 2, z + sz * (depth / 2 - 0.06));
+  solidBox(x, z, width / 2, depth / 2, height);
+}
+addTable(-1.45, 0.2, 0.9, 1.5, 0.85, 0x7a5334);
+addTable(1.45, 0.2, 0.9, 1.5, 0.85, 0x7a5334);
+addTable(4, 3, 1.3, 0.8, 0.85, 0x6b4a30);
+for (const x of [-5, 5]) for (const z of [-5, 5]) {
+  const p = part(new THREE.CylinderGeometry(0.32, 0.36, 3, 14), paint(STONE), yard);
+  p.position.set(x, 1.5, z);
+  block(STONE_DARK, 0.95, 0.25, 0.95, x, 0.125, z);
+  block(STONE_DARK, 0.9, 0.22, 0.9, x, 3.05, z);
+  const inner = z - Math.sign(z) * 0.42;
+  block(0x4b3524, 0.05, 0.4, 0.05, x, 1.75, inner);
+  flame(x, 2.02, inner);
+  solidBox(x, z, 0.42, 0.42, 3);
+}
+for (const x of [-6.6, -2.2, 2.2, 6.6]) {
+  block(0x8a3324, 0.8, 1.7, 0.05, x, 2.1, -ARENA + 0.05);
+  block(0xd8b455, 0.3, 0.3, 0.06, x, 2.3, -ARENA + 0.06).rotation.z = Math.PI / 4;
+}
+
+// The gong. Hit it to start a wave.
+const GONG = V(-2.9, 1.35, -1.6), GONG_SIZE = 0.36;
+for (const s of [-1, 1]) block(0x5a3d28, 0.08, 1.95, 0.08, GONG.x + s * 0.5, 0.97, GONG.z);
+block(0x5a3d28, 1.2, 0.09, 0.09, GONG.x, 1.95, GONG.z);
+solidBox(GONG.x, GONG.z, 0.55, 0.06, 1.9);
+const gongModel = new THREE.Group();
+const disc = part(new THREE.CylinderGeometry(GONG_SIZE, GONG_SIZE, 0.035, 32), paint(0xd2a33c), gongModel);
+disc.rotation.x = Math.PI / 2;
+const boss = part(new THREE.SphereGeometry(0.1, 14, 10), paint(0xe8c266), gongModel);
+boss.scale.z = 0.5; boss.position.z = 0.02;
+const gong = bake(gongModel);
+gong.position.copy(GONG);
+scene.add(gong, bake(yard));
+let gongSwing = 0, gongRest = 0;
+
+// Pushes a circle (someone's body) out of tables and pillars, and keeps it in the yard
 function keepOutOfTables(p, r) {
   for (const t of tables) {
     const dx = p.x - t.x, dz = p.z - t.z;
@@ -108,68 +257,247 @@ function keepOutOfTables(p, r) {
     if (ox < oz) p.x += ox * (dx < 0 ? -1 : 1);
     else p.z += oz * (dz < 0 ? -1 : 1);
   }
+  p.x = clamp(p.x, -ARENA + r, ARENA - r);
+  p.z = clamp(p.z, -ARENA + r, ARENA - r);
 }
+
+// ===== SIGNS: text you can read in VR =====
+function makeSign(w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return { canvas, texture, g: canvas.getContext('2d') };
+}
+const board = makeSign(1024, 640);
+const boardMesh = part(new THREE.PlaneGeometry(4.2, 2.62), new THREE.MeshBasicMaterial({ map: board.texture }));
+boardMesh.position.set(0, 1.95, -ARENA + 0.12);
+let boardText = '';
+function drawBoard(lines) {
+  const text = lines.join('\n');
+  if (text === boardText) return;
+  boardText = text;
+  const { g, texture } = board;
+  g.fillStyle = '#2b221c'; g.fillRect(0, 0, 1024, 640);
+  g.strokeStyle = '#b98b3e'; g.lineWidth = 12; g.strokeRect(12, 12, 1000, 616);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((line, i) => {
+    g.fillStyle = i ? '#f3ead9' : '#f0b64e';
+    g.font = (i ? '600 42px' : '700 74px') + ' system-ui, sans-serif';
+    g.fillText(line, 512, i ? 105 + i * 68 : 82, 960);
+  });
+  texture.needsUpdate = true;
+}
+function makeNameTag(name, parent) {
+  const sign = makeSign(512, 112), { g } = sign;
+  g.font = '700 58px system-ui, sans-serif';
+  const w = Math.min(500, g.measureText(name).width + 60);
+  g.fillStyle = 'rgba(34,28,24,0.75)'; g.fillRect(256 - w / 2, 8, w, 96);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(name, 256, 58, 480);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: sign.texture, transparent: true, depthWrite: false }));
+  tag.scale.set(0.8, 0.175, 1);
+  parent.add(tag);
+  return tag;
+}
+
+// ===== SPARKS =====
+const SPARKS = 240;
+const sparkGeometry = new THREE.BufferGeometry();
+const sparkPos = new Float32Array(SPARKS * 3).fill(-50), sparkCol = new Float32Array(SPARKS * 3);
+sparkGeometry.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+sparkGeometry.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+const sparkMesh = new THREE.Points(sparkGeometry, new THREE.PointsMaterial({ size: 0.045, vertexColors: true }));
+sparkMesh.frustumCulled = false;
+scene.add(sparkMesh);
+const sparks = Array.from({ length: SPARKS }, () => ({ vel: V(), life: 0 }));
+let nextSpark = 0;
+function burst(at, color, count = 14, speed = 2.5) {
+  const c = new THREE.Color(color);
+  for (let i = 0; i < count; i++) {
+    const n = nextSpark++ % SPARKS;
+    sparks[n].life = 0.3 + Math.random() * 0.4;
+    sparks[n].vel.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random()));
+    sparkPos.set([at.x, at.y, at.z], n * 3);
+    sparkCol.set([c.r, c.g, c.b], n * 3);
+  }
+  sparkGeometry.attributes.color.needsUpdate = true;
+}
+function updateSparks(dt) {
+  sparks.forEach((s, n) => {
+    if (s.life <= 0) return;
+    s.life -= dt;
+    s.vel.y -= 5 * dt;
+    if (s.life <= 0) sparkPos[n * 3 + 1] = -50;
+    else { sparkPos[n * 3] += s.vel.x * dt; sparkPos[n * 3 + 1] += s.vel.y * dt; sparkPos[n * 3 + 2] += s.vel.z * dt; }
+  });
+  sparkGeometry.attributes.position.needsUpdate = true;
+}
+
+// ===== SOUND: made by the browser, no files needed =====
+let audio = null, noise = null;
+function startAudio() {
+  try {
+    if (!audio) {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audio.state === 'suspended') audio.resume();
+  } catch {}
+}
+addEventListener('pointerdown', startAudio);
+const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length, volume
+  clang: [[1250, 1870, 2710], 0.35, 4000, 0.05, 0.12],
+  thud: [[95, 70], 0.16, 500, 0.12, 0.4],
+  gong: [[110, 164, 233, 311], 3, 700, 0.1, 0.22],
+  fire: [[80], 0.3, 900, 0.45, 0.25],
+  gust: [[], 0, 1600, 0.5, 0.3],
+  hurt: [[150, 110], 0.25, 300, 0.2, 0.35],
+  win: [[392, 494, 587], 0.9, 100, 0.01, 0.12],
+};
+function sound(name, at) {
+  if (!audio || audio.state !== 'running') return;
+  const [tones, length, filter, hiss, loud] = SOUNDS[name], now = audio.currentTime;
+  const volume = loud / (1 + (at ? at.distanceTo(eyePos) * 0.35 : 0));
+  const out = (source, time, v) => {
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(v, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + time);
+    source.connect(gain).connect(audio.destination);
+    source.start(now); source.stop(now + time);
+  };
+  for (const f of tones) { const o = audio.createOscillator(); o.frequency.value = f; out(o, length, volume / tones.length); }
+  const n = audio.createBufferSource(), low = audio.createBiquadFilter();
+  n.buffer = noise; low.frequency.value = filter; n.connect(low);
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + hiss);
+  low.connect(gain).connect(audio.destination);
+  n.start(now); n.stop(now + hiss);
+}
+const eyePos = V(0, 1.6, 1.5);
+
+// ===== WEAPONS =====
+// Every weapon points up (+Y) with its cutting edge towards -Z.
+// grip is where you hold it, and blade is the part that hits.
+const WEAPONS = {
+  sword:  { half: [0.028, 0.475, 0.1], grip: -0.37, blade: [-0.2, 0.47], damage: 25, weight: 0.5, curl: 0.88 },
+  dagger: { half: [0.02, 0.21, 0.05], grip: -0.13, blade: [-0.02, 0.21], damage: 17, weight: 0.2, curl: 0.88 },
+  axe:    { half: [0.03, 0.38, 0.13], grip: -0.24, blade: [0.14, 0.36], damage: 32, weight: 1, curl: 0.85 },
+  mace:   { half: [0.075, 0.34, 0.075], grip: -0.22, blade: [0.16, 0.34], damage: 29, weight: 1.3, curl: 0.85 },
+  shield: { half: [0.3, 0.045, 0.3], grip: 0, shield: 0.33, damage: 7, weight: 0.9, curl: 0.8 },
+};
+function weaponModel(kind) {
+  const g = new THREE.Group(), steel = paint(0xc9d0d6), dark = paint(0x4a4f57), wood = paint(0x6b4a30), leather = paint(0x3a2a20), gold = paint(0xc79a3c);
+  const box = (m, w, h, d, y, z = 0) => { const b = part(new THREE.BoxGeometry(w, h, d), m, g); b.position.set(0, y, z); return b; };
+  const rod = (m, r, h, y, r2 = r) => { const b = part(new THREE.CylinderGeometry(r, r2, h, 12), m, g); b.position.y = y; return b; };
+  const point = (w, y) => { const b = box(steel, 0.0085, w, w, y); b.rotation.x = Math.PI / 4; };
+  if (kind === 'sword') {
+    rod(leather, 0.015, 0.17, -0.365);
+    part(new THREE.SphereGeometry(0.025, 12, 8), gold, g).position.y = -0.455;
+    box(gold, 0.03, 0.028, 0.2, -0.27);
+    box(steel, 0.009, 0.68, 0.046, 0.08);
+    box(dark, 0.0115, 0.5, 0.01, 0);
+    point(0.0325, 0.42);
+  } else if (kind === 'dagger') {
+    rod(leather, 0.014, 0.12, -0.135);
+    part(new THREE.SphereGeometry(0.019, 12, 8), dark, g).position.y = -0.2;
+    box(dark, 0.025, 0.02, 0.1, -0.07);
+    box(steel, 0.0085, 0.2, 0.034, 0.035);
+    point(0.024, 0.135);
+  } else if (kind === 'axe') {
+    rod(wood, 0.016, 0.74, 0);
+    rod(leather, 0.019, 0.17, -0.24);
+    box(dark, 0.045, 0.1, 0.05, 0.26);
+    box(steel, 0.018, 0.13, 0.07, 0.26, -0.055);
+    box(steel, 0.01, 0.21, 0.035, 0.26, -0.105);
+    box(dark, 0.03, 0.04, 0.05, 0.26, 0.045);
+  } else if (kind === 'mace') {
+    rod(wood, 0.017, 0.56, -0.05);
+    rod(leather, 0.02, 0.17, -0.22);
+    part(new THREE.SphereGeometry(0.055, 16, 12), dark, g).position.y = 0.26;
+    for (let i = 0; i < 6; i++) { const f = box(steel, 0.012, 0.12, 0.15, 0.26); f.rotation.y = i * Math.PI / 3; }
+  } else {
+    const face = rod(wood, 0.29, 0.025, 0); face.scale.set(1, 1, 1);
+    const rim = part(new THREE.TorusGeometry(0.29, 0.016, 8, 32), dark, g);
+    rim.rotation.x = Math.PI / 2;
+    box(paint(0x8a3324), 0.12, 0.006, 0.56, 0.013);
+    box(paint(0x8a3324), 0.56, 0.006, 0.12, 0.013);
+    const knob = part(new THREE.SphereGeometry(0.075, 16, 10), steel, g);
+    knob.scale.y = 0.55; knob.position.y = 0.012;
+    box(leather, 0.16, 0.025, 0.03, -0.035);
+  }
+  return bake(g);
+}
+// How a weapon sits in a hand
+function gripFor(spec, side) {
+  const turn = Q(), offset = V();
+  if (spec.shield) {
+    turn.setFromUnitVectors(UP, V(0, 0, -1));
+    offset.set(0, -0.02, -0.08);
+  } else {
+    turn.setFromUnitVectors(UP, V(-sign[side], 0, -0.55).normalize());
+    offset.set(0, -0.034, -0.03).sub(V(0, spec.grip, 0).applyQuaternion(turn));
+  }
+  return { turn, offset };
+}
+
+// Multiplayer state. mode is 'solo', 'host' (you made the room) or 'client' (you joined)
+const net = { mode: 'solo', id: 0, code: '', peer: null, host: null, conns: new Map(), timer: 0, heard: 0 };
 
 // ===== OBJECTS YOU CAN GRAB =====
 const objects = [];
 // half = half the width, height and depth
-function addObject(mesh, half, x, y, z, { bounce = 0.25, round = false, curl = 0.6 } = {}) {
+function addObject(mesh, half, x, y, z, { bounce = 0.25, round = false, curl = 0.6, weapon = null } = {}) {
   scene.add(mesh);
-  const o = { mesh, half: V(...half), ext: V(...half), pos: mesh.position, vel: V(), spin: V(), start: V(x, y, z), bounce, round, curl, heldBy: null, grounded: false, shadow: makeShadow(Math.max(half[0], half[2]) * 1.15) };
+  const o = { id: objects.length, mesh, half: V(...half), ext: V(...half), pos: mesh.position, vel: V(), spin: V(), start: V(x, y, z), bounce, round, curl, weapon, heldBy: null, holder: null, grace: 0, holdTime: 0, net: { pos: V(x, y, z), quat: Q() }, grounded: false, shadow: makeShadow(Math.min(0.3, Math.max(half[0], half[2]) * 1.15)) };
   o.pos.copy(o.start);
   objects.push(o);
   return o;
 }
 const solid = (geometry, color) => new THREE.Mesh(geometry, paint(color));
-function addBox(x, y, z, w, h, d, color) {
-  return addObject(solid(new THREE.BoxGeometry(w, h, d), color), [w / 2, h / 2, d / 2], x, y, z, { curl: 0.45 });
-}
-function addBall(x, y, z, r, color, bounce) {
-  return addObject(solid(new THREE.SphereGeometry(r, 20, 14), color), [r, r, r], x, y, z, { bounce, round: true, curl: 0.5 });
-}
+const addBox = (x, y, z, w, h, d, color) => addObject(solid(new THREE.BoxGeometry(w, h, d), color), [w / 2, h / 2, d / 2], x, y, z, { curl: 0.45 });
+const addBall = (x, y, z, r, color, bounce) => addObject(solid(new THREE.SphereGeometry(r, 20, 14), color), [r, r, r], x, y, z, { bounce, round: true, curl: 0.5 });
 function addMug(x, y, z, color) {
   const g = new THREE.Group();
   part(new THREE.CylinderGeometry(0.042, 0.038, 0.1, 18), paint(color), g);
-  const inside = part(new THREE.CylinderGeometry(0.035, 0.035, 0.004, 18), paint(0x3a2418), g);
-  inside.position.y = 0.05;
-  const handle = part(new THREE.TorusGeometry(0.026, 0.007, 8, 16), paint(color), g);
-  handle.position.x = 0.046;
-  return addObject(g, [0.045, 0.05, 0.045], x, y, z, { curl: 0.6 });
+  part(new THREE.CylinderGeometry(0.035, 0.035, 0.004, 18), paint(0x3a2418), g).position.y = 0.05;
+  part(new THREE.TorusGeometry(0.026, 0.007, 8, 16), paint(color), g).position.x = 0.046;
+  return addObject(bake(g), [0.045, 0.05, 0.045], x, y, z, { curl: 0.6 });
 }
-function addBat(x, y, z) {
-  const g = new THREE.Group();
-  part(new THREE.CylinderGeometry(0.032, 0.016, 0.6, 14), paint(0xc99a5b), g);
-  const grip = part(new THREE.CylinderGeometry(0.02, 0.02, 0.17, 14), paint(0x2b211d), g);
-  grip.position.y = -0.22;
-  const o = addObject(g, [0.032, 0.3, 0.032], x, y, z, { curl: 0.85 });
-  o.startTilt = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2);
+const turnY = (a) => Q().setFromAxisAngle(UP, a);
+function addWeapon(kind, x, z, angle = 0) {
+  const spec = WEAPONS[kind];
+  const o = addObject(weaponModel(kind), spec.half, x, 0.92, z, { curl: spec.curl, weapon: spec });
+  o.startTurn = turnY(angle);
+  if (!spec.shield) o.startTurn.multiply(turnY(-Math.PI / 2)).multiply(Q().setFromAxisAngle(V(0, 0, 1), Math.PI / 2));
   return o;
 }
-// Left table
-addBox(-1.35, 0.92, -0.55, 0.13, 0.13, 0.13, 0xeb5757);
-addBox(-1.35, 0.92, -0.75, 0.13, 0.13, 0.13, 0xf2c94c);
-addBox(-1.35, 0.92, -0.95, 0.13, 0.13, 0.13, 0x27ae60);
-addMug(-1.35, 0.91, -1.2, 0xffffff);
-addMug(-1.6, 0.91, -1.3, 0x56ccf2);
-// Right table
-addBall(1.35, 0.91, -0.55, 0.055, 0xf2994a, 0.7);
-addBall(1.35, 0.91, -0.75, 0.055, 0x9b51e0, 0.7);
-addBat(1.4, 0.89, -1.15);
-// On the floor
-addBall(0.9, 0.13, -2.4, 0.13, 0xeb5757, 0.75);
-addBox(-0.9, 0.15, -2.5, 0.3, 0.3, 0.3, 0xb98a58);
+addWeapon('sword', -1.2, 0.2); addWeapon('axe', -1.45, 0.25); addWeapon('dagger', -1.72, 0.55); addWeapon('mace', -1.72, -0.1);
+addWeapon('sword', 1.2, 0.2); addWeapon('shield', 1.55, -0.18); addWeapon('axe', 1.42, 0.5, Math.PI / 2); addWeapon('dagger', 1.65, 0.75, Math.PI / 2);
+addWeapon('sword', 4, 2.75, Math.PI / 2); addWeapon('shield', 3.75, 3.1);
+addBox(4.3, 0.92, 3.1, 0.13, 0.13, 0.13, 0xb5442f);
+addBox(4.5, 0.92, 3.1, 0.13, 0.13, 0.13, 0xd8b455);
+addMug(4.15, 0.91, 3.25, 0xd9d2c4);
+addMug(4.45, 0.91, 3.3, 0x6f8fa3);
+addBall(0.9, 0.13, -2.6, 0.13, 0xb5442f, 0.75);
+addBox(-1.2, 0.18, -3, 0.36, 0.36, 0.36, 0x8a6238);
 
 function resetObjects() {
   for (const o of objects) {
     if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
+    o.holder = null; o.grace = 0;
     o.pos.copy(o.start);
     o.vel.set(0, 0, 0);
     o.spin.set(0, 0, 0);
-    if (o.startTilt) o.mesh.quaternion.copy(o.startTilt);
-    else o.mesh.quaternion.identity();
+    if (o.startTurn) o.mesh.quaternion.copy(o.startTurn); else o.mesh.quaternion.identity();
   }
 }
 resetObjects();
+// True when someone else's game decides where this object is
+const driven = (o) => !o.heldBy?.pos && ((o.holder !== null && o.holder !== net.id) || (net.mode === 'client' && o.grace <= 0));
 
 const ax = [V(), V(), V()];
 const qTmp = new THREE.Quaternion(), qTmp2 = new THREE.Quaternion();
@@ -198,15 +526,16 @@ function land(o, dt) {
   // Tip over onto the nearest flat side
   o.spin.multiplyScalar(Math.exp(-9 * dt));
   localAxes(o);
-  let best = ax[0];
-  for (const a of ax) if (Math.abs(a.y) > Math.abs(best.y)) best = a;
+  const sizes = [o.half.x, o.half.y, o.half.z], big = Math.max(...sizes);
+  let best = ax[0], score = -1;
+  ax.forEach((a, i) => { const s = Math.abs(a.y) * (1.8 - 0.8 * sizes[i] / big); if (s > score) { best = a; score = s; } });
   qTmp.setFromUnitVectors(best, best.y < 0 ? V(0, -1, 0) : UP);
   qTmp2.identity().slerp(qTmp, 1 - Math.exp(-14 * dt));
   o.mesh.quaternion.premultiply(qTmp2).normalize();
 }
 function stepObjects(dt) {
   for (const o of objects) {
-    if (o.heldBy) { measure(o); continue; }
+    if (o.heldBy || driven(o)) { measure(o); continue; }
     o.vel.y -= GRAVITY * dt;
     const oldBottom = o.pos.y - o.ext.y;
     o.pos.addScaledVector(o.vel, dt);
@@ -224,8 +553,10 @@ function stepObjects(dt) {
       else if (px < pz) { o.pos.x += px * (dx < 0 ? -1 : 1); o.vel.x *= -0.3; }
       else { o.pos.z += pz * (dz < 0 ? -1 : 1); o.vel.z *= -0.3; }
     }
-    if (o.pos.length() > 20) { o.pos.copy(o.start); o.vel.set(0, 0, 0); }
+    for (const k of ['x', 'z']) if (Math.abs(o.pos[k]) > ARENA - o.ext[k]) { o.pos[k] = Math.sign(o.pos[k]) * (ARENA - o.ext[k]); o.vel[k] *= -0.4; }
+    if (!(o.pos.length() < 20)) { o.pos.copy(o.start); o.vel.set(0, 0, 0); }
   }
+  if (net.mode === 'client') return;
   // Objects bumping into, and stacking on, each other
   for (let i = 0; i < objects.length; i++) for (let j = i + 1; j < objects.length; j++) {
     const a = objects[i], b = objects[j];
@@ -258,7 +589,8 @@ function updateShadows() {
 
 // ===== CHARACTER MODEL: used for you and the other person =====
 const UPPER_ARM = 0.28, FOREARM = 0.26, THIGH = 0.45, SHIN = 0.43, ANKLE = 0.08;
-const capsule = (r, length) => new THREE.CapsuleGeometry(r, length, 5, 12);
+let detail = 1; // lower for other people, so the headset keeps up
+const capsule = (r, length) => new THREE.CapsuleGeometry(r, length, detail ? 5 : 3, detail ? 12 : 8);
 
 // One hand: palm down, fingers pointing along -Z. Every finger has three joints.
 function makeHand(side, skin) {
@@ -300,6 +632,11 @@ function makeHand(side, skin) {
 }
 // curls = [thumb, index, middle, ring, little], 0 is straight and 1 is a fist
 function curlFingers(hand, curls, dt) {
+  if (hand.userData.fist) {
+    hand.userData.fist.visible = curls[2] > 0.5;
+    hand.userData.open.visible = curls[2] <= 0.5;
+    return;
+  }
   hand.userData.fingers.forEach((f, i) => {
     f.curl += (curls[i] - f.curl) * (1 - Math.exp(-22 * dt));
     const bend = i ? [1.45, 1.6, 1.0] : [0.35, 0.6, 0.8];
@@ -308,10 +645,27 @@ function curlFingers(hand, curls, dt) {
   });
 }
 
-function makeCharacter(look) {
+// A hand for other people: either open or closed, but quick to draw
+function makeSimpleHand(side, skin) {
+  const hand = new THREE.Group();
+  for (const [name, c] of [['open', 0.22], ['fist', 0.92]]) {
+    const model = makeHand(side, skin);
+    model.userData.side = sign[side];
+    curlFingers(model, [c, c, c, c, c], 10);
+    hand.userData[name] = bake(model);
+    hand.add(hand.userData[name]);
+  }
+  return hand;
+}
+
+function makeCharacter(look, simple = false) {
+  detail = simple ? 0 : 1;
+  const root = new THREE.Group();
+  scene.add(root);
+  const part = (geometry, material, parent = root) => addPart(geometry, material, parent);
   const skin = paint(look.skin), hair = paint(look.hair), shirt = paint(look.shirt), trousers = paint(look.trousers), shoes = paint(look.shoes);
   const dark = paint(0x221a18), white = paint(0xffffff);
-  const c = { arms: {}, legs: {}, feet: {}, blink: 0, vel: V(), lastHip: null };
+  const c = { root, arms: {}, legs: {}, feet: {}, blink: 0, vel: V(), lastHip: null };
 
   c.chest = part(capsule(0.135, 0.24), shirt);
   c.belly = part(capsule(0.12, 0.16), shirt);
@@ -320,42 +674,50 @@ function makeCharacter(look) {
 
   // Head, centred between the ears, face pointing along -Z
   const head = c.head = new THREE.Group();
-  scene.add(head);
-  part(new THREE.SphereGeometry(0.105, 24, 18), skin, head).scale.set(0.9, 1.18, 1);
-  const cap = part(new THREE.SphereGeometry(0.12, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, head);
+  root.add(head);
+  const skull = new THREE.Group();
+  part(new THREE.SphereGeometry(0.105, 24, 18), skin, skull).scale.set(0.9, 1.18, 1);
+  const cap = part(new THREE.SphereGeometry(0.12, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, skull);
   cap.scale.set(0.93, 1.15, 1.02);
   cap.position.set(0, 0.012, 0.006);
   cap.rotation.x = 0.42;
-  part(new THREE.SphereGeometry(0.016, 10, 8), skin, head).position.set(0, -0.012, -0.106);
+  part(new THREE.SphereGeometry(0.016, 10, 8), skin, skull).position.set(0, -0.012, -0.106);
   c.eyes = [];
   for (const s of [-1, 1]) {
-    part(new THREE.SphereGeometry(0.02, 10, 8), skin, head).position.set(s * 0.094, -0.005, 0.005);
+    part(new THREE.SphereGeometry(0.02, 10, 8), skin, skull).position.set(s * 0.094, -0.005, 0.005);
     const eye = new THREE.Group();
     eye.position.set(s * 0.036, 0.018, -0.09);
-    head.add(eye);
     part(new THREE.SphereGeometry(0.0145, 12, 10), white, eye);
     part(new THREE.SphereGeometry(0.0075, 10, 8), dark, eye).position.z = -0.0095;
-    c.eyes.push(eye);
-    const brow = part(capsule(0.0035, 0.022), hair, head);
+    c.eyes.push(bake(eye));
+    head.add(c.eyes[c.eyes.length - 1]);
+    const brow = part(capsule(0.0035, 0.022), hair, skull);
     brow.rotation.z = Math.PI / 2;
     brow.position.set(s * 0.036, 0.045, -0.097);
   }
+  if (look.helmet) {
+    const rim = part(new THREE.CylinderGeometry(0.119, 0.123, 0.035, 24), hair, skull);
+    rim.position.set(0, 0.052, 0.004);
+    part(new THREE.BoxGeometry(0.02, 0.1, 0.014), hair, skull).position.set(0, 0.012, -0.121);
+    for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.012, 0.11, 0.075), hair, skull).position.set(s * 0.104, -0.012, 0.0);
+  }
+  head.add(bake(skull));
   c.mouth = part(new THREE.SphereGeometry(0.012, 12, 8), paint(0x8a3b35), head);
   c.mouth.position.set(0, -0.056, -0.09);
 
   for (const side of SIDES) {
-    const hand = makeHand(side, skin);
+    const hand = simple ? makeSimpleHand(side, skin) : makeHand(side, skin);
     hand.userData.side = sign[side];
-    scene.add(hand);
+    root.add(hand);
     c.arms[side] = {
       hand,
-      shoulder: part(new THREE.SphereGeometry(0.062, 14, 10), shirt),
+      shoulder: part(new THREE.SphereGeometry(look.helmet ? 0.078 : 0.062, 14, 10), look.helmet ? hair : shirt),
       upper: part(capsule(0.047, UPPER_ARM), shirt),
       elbow: part(new THREE.SphereGeometry(0.045, 12, 8), shirt),
       lower: part(capsule(0.034, FOREARM), skin),
     };
     const shoe = new THREE.Group();
-    scene.add(shoe);
+    root.add(shoe);
     const sole = part(capsule(0.045, 0.15), shoes, shoe);
     sole.rotation.x = Math.PI / 2;
     sole.scale.z = 0.8;
@@ -363,7 +725,8 @@ function makeCharacter(look) {
     c.legs[side] = { upper: part(capsule(0.072, THIGH), trousers), knee: part(new THREE.SphereGeometry(0.062, 12, 8), trousers), lower: part(capsule(0.052, SHIN), trousers), shoe };
     c.feet[side] = { pos: V(), from: V(), t: 1, yaw: 0, ready: false };
   }
-  c.shadow = makeShadow(0.3);
+  c.shadow = makeShadow(0.3, root);
+  detail = 1;
   return c;
 }
 
@@ -423,6 +786,16 @@ function updateFeet(c, hip, yaw, dt) {
   }
 }
 
+// Works out where the hips and neck are from where someone's eyes are
+function bodyFromHead(eye, headQuat, yaw) {
+  const turn = yawTurn(yaw);
+  const headPos = V(0, -0.02, 0.09).applyQuaternion(headQuat).add(eye);
+  const neck = V(0, -0.17, 0.02).applyQuaternion(turn).add(headPos);
+  const hip = V(neck.x, clamp(eye.y * 0.58, 0.25, 1.4), neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
+  if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2, neck.y - 0.3);
+  return { headPos, neck, hip };
+}
+
 // Puts every body part in place. hands = { left: {pos, quat}, right: {pos, quat} }
 function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands }, dt) {
   const turn = yawTurn(yaw);
@@ -470,14 +843,26 @@ const player = new THREE.Group();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
 camera.rotation.order = 'YXZ';
 camera.position.y = EYE_HEIGHT;
-player.position.z = 0.4;
+const START = V(0, 0, 1.5);
+player.position.copy(START);
 player.add(camera);
 scene.add(player);
 const me = makeCharacter(PLAYER_LOOK);
-let myYaw = 0;
+let myYaw = 0, myHealth = 100, sinceHurt = 99, hurtFlash = 0, knockedOut = 0;
+
+// Red tint when you are hit
+const tint = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x8f1d10, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false }));
+tint.renderOrder = 999;
+tint.visible = false;
+camera.add(tint);
+// Health bar on the back of your left hand
+const barBack = part(new THREE.BoxGeometry(0.014, 0.006, 0.09), new THREE.MeshBasicMaterial({ color: 0x221c18 }));
+const barFill = part(new THREE.BoxGeometry(0.009, 0.008, 0.082), new THREE.MeshBasicMaterial({ color: 0xff6a2a }));
 
 // Each hand remembers where it is, what it holds and how fast it moves
-const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: new THREE.Quaternion(), last: V(0, 1, 0), vel: V(), held: null, gripOffset: V(), gripTurn: new THREE.Quaternion(), wasGripping: false, cooldown: 0, punch: 0, source: null, controller: null, fresh: true });
+const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, source: null, controller: null, fresh: true,
+  orb: part(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8a2a })),
+  aim: part(new THREE.SphereGeometry(0.022, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0b0 })) });
 const myHands = { left: newHand('left'), right: newHand('right') };
 
 for (let i = 0; i < 2; i++) {
@@ -493,7 +878,7 @@ for (let i = 0; i < 2; i++) {
     const hand = myHands[controller.userData.side];
     if (hand && hand.controller === controller) {
       letGo(hand);
-      Object.assign(hand, { source: null, controller: null, fresh: true, wasGripping: false });
+      Object.assign(hand, { source: null, controller: null, fresh: true, wasGripping: false, charge: 0 });
     }
     controller.userData.side = null;
   });
@@ -503,8 +888,9 @@ function buzz(hand, strength, ms) {
   try { hand.source?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch {}
 }
 
-// ----- Grabbing and throwing -----
+// ----- Grabbing, pulling and throwing -----
 const palmOf = (hand) => V(0, -0.035, -0.02).applyQuaternion(hand.quat).add(hand.pos);
+const isFree = (o) => o.holder === null || o.holder === net.id;
 
 function distanceTo(o, point) {
   const p = V().subVectors(point, o.pos);
@@ -515,177 +901,563 @@ function distanceTo(o, point) {
 function take(hand, o) {
   if (o.heldBy) o.heldBy.held = null;
   hand.held = o;
+  hand.charge = 0;
+  hand.points = null;
   o.heldBy = hand;
-  const inverse = new THREE.Quaternion().copy(hand.quat).invert();
+  o.holder = net.id;
+  o.holdTime = 0;
+  o.vel.set(0, 0, 0);
   const palm = palmOf(hand), gap = distanceTo(o, palm);
-  hand.gripOffset.subVectors(o.pos, hand.pos);
-  // Close any gap so the object sits in the palm
-  const toPalm = V().subVectors(palm, o.pos);
-  if (gap > 0.005) hand.gripOffset.addScaledVector(toPalm.normalize(), gap);
-  hand.gripOffset.applyQuaternion(inverse);
-  hand.gripTurn.copy(inverse).multiply(o.mesh.quaternion);
+  hand.arriving = gap > 0.03 || !!o.weapon; // glides into the hand
+  if (o.weapon) {
+    const grip = gripFor(o.weapon, hand.side);
+    hand.gripTurn.copy(grip.turn);
+    hand.gripOffset.copy(grip.offset);
+  } else {
+    const inverse = Q().copy(hand.quat).invert();
+    hand.gripTurn.copy(inverse).multiply(o.mesh.quaternion);
+    if (gap > GRAB_REACH) hand.gripOffset.set(0, -0.035 - Math.min(o.half.x, o.half.y, o.half.z), -0.02);
+    else hand.gripOffset.subVectors(o.pos, hand.pos).addScaledVector(V().subVectors(palm, o.pos).normalize(), gap).applyQuaternion(inverse);
+  }
+  send({ t: 'take', id: o.id });
   buzz(hand, 0.4, 40);
 }
-function tryGrab(hand) {
+function nearestObject(hand) {
   const palm = palmOf(hand);
   let best = null, bestDistance = GRAB_REACH;
   for (const o of objects) {
+    if (!isFree(o)) continue;
     const d = distanceTo(o, palm);
     if (d < bestDistance) { best = o; bestDistance = d; }
   }
-  if (best) take(hand, best);
+  return best;
+}
+// The far away object you are pointing at
+function aimedObject(from, direction, reach, width) {
+  let best = null, bestScore = width;
+  for (const o of objects) {
+    if (!isFree(o) || o.heldBy) continue;
+    const to = V().subVectors(o.pos, from), d = to.length();
+    const score = to.divideScalar(d || 1).dot(direction);
+    if (d < reach && score > bestScore) { best = o; bestScore = score; }
+  }
+  return best;
+}
+const pointing = (hand) => V(0, 0, -1).applyQuaternion(hand.quat);
+function tryGrab(hand) {
+  const o = nearestObject(hand) || aimedObject(hand.pos, pointing(hand), PULL_REACH, 0.97);
+  if (o) take(hand, o);
 }
 function letGo(hand, throwVelocity) {
   const o = hand.held;
   if (!o) return;
   hand.held = null;
+  hand.points = null;
   o.heldBy = null;
+  o.holder = null;
+  o.grace = 0.6;
   o.vel.copy(throwVelocity || hand.vel);
   if (o.vel.length() > 14) o.vel.multiplyScalar(14 / o.vel.length());
   o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
+  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: pack(o.vel) });
 }
-function carry(hand) {
+function carry(hand, dt) {
   const o = hand.held;
   if (!o) return;
-  o.mesh.quaternion.copy(hand.quat).multiply(hand.gripTurn);
-  o.pos.copy(hand.gripOffset).applyQuaternion(hand.quat).add(hand.pos);
+  o.holdTime += dt;
+  const turn = Q().copy(hand.quat).multiply(hand.gripTurn);
+  const spot = V().copy(hand.gripOffset).applyQuaternion(hand.quat).add(hand.pos);
+  if (hand.arriving) {
+    const left = V().subVectors(spot, o.pos), d = left.length(), step = (3 + d * 6) * dt;
+    if (d <= step + 0.01) { hand.arriving = false; hand.points = null; buzz(hand, 0.5, 40); }
+    else { o.pos.addScaledVector(left, step / d); o.mesh.quaternion.slerp(turn, 1 - Math.exp(-12 * dt)); return; }
+  }
+  o.mesh.quaternion.copy(turn);
+  o.pos.copy(spot);
   o.vel.copy(hand.vel);
 }
 
-// ===== THE OTHER PERSON: stands still until something hits them =====
-const person = {
-  body: makeCharacter(PERSON_LOOK), pos: V(0, 0, -2.2), start: V(0, 0, -2.2), yaw: Math.PI,
-  vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: 0,
-  neck: V(0, 1.44, -2.2), headPos: V(0, 1.6, -2.2),
-};
-function hitPerson(direction, power, onHead, side) {
+// ----- Hitting things -----
+// The points along a fist or weapon that can hit
+function hitPoints(hand) {
+  const o = hand.held;
+  if (!o) return { r: 0.05, at: [V(0, 0, -0.05).applyQuaternion(hand.quat).add(hand.pos)] };
+  if (!o.weapon?.blade) return { r: o.weapon ? 0.2 : Math.min(0.2, o.half.length() * 0.7), at: [V().copy(o.pos)] };
+  const [from, to] = o.weapon.blade, at = [];
+  for (let i = 0; i < 6; i++) at.push(V(0, to + (from - to) * i / 5, 0).applyQuaternion(o.mesh.quaternion).add(o.pos));
+  return { r: 0.03, at };
+}
+const lastSpot = V(); // where the play area was last frame, so walking does not count as a swing
+function checkHits(hand, dt) {
+  for (const k in hand.cooldowns) hand.cooldowns[k] -= dt;
+  if (hand.arriving || knockedOut > 0) { hand.points = null; return; }
+  const now = hitPoints(hand), before = hand.points;
+  hand.points = now;
+  if (!before || before.at.length !== now.at.length || dt < 0.001) return;
+  const walked = V().subVectors(player.position, lastSpot);
+  for (let i = 0; i < now.at.length; i++) {
+    const a = before.at[i], b = now.at[i];
+    const move = V().subVectors(b, a).sub(walked), speed = Math.min(12, move.length() / dt);
+    if (speed < PUNCH_SPEED) continue;
+    const direction = move.normalize();
+    if (Math.abs(b.z - GONG.z) < 0.12 + now.r && Math.hypot(b.x - GONG.x, b.y - GONG.y) < GONG_SIZE) { hitGong(); buzz(hand, 0.8, 120); }
+    for (const f of fighters) {
+      if (f.state === 'off' || f.state === 'down' || hand.cooldowns[f.id] > 0) continue;
+      const hit = touchFighter(f, a, b, now.r);
+      if (!hit || V().subVectors(hit.centre, a).dot(direction) <= 0) continue;
+      const w = hand.held?.weapon;
+      const damage = (w ? w.damage * clamp(speed / 6, 0.35, 1.5) : 7 * clamp(speed / 4, 0.5, 1.5)) * (hit.head ? 1.5 : 1);
+      const power = w ? speed * 0.22 + w.weight : speed * 0.5;
+      hurtFighter(f, direction, power, hit.head, twistSide(hit, direction), damage);
+      burst(hit.point, w?.blade ? 0xffe2a0 : 0xffffff, 8, 2);
+      sound('thud', hit.point);
+      hand.cooldowns[f.id] = 0.4;
+      buzz(hand, 0.9, 90);
+    }
+  }
+}
+
+// ----- Getting hit, and blocking -----
+function hurtMe(amount) {
+  if (knockedOut > 0) return;
+  myHealth = Math.max(0, myHealth - amount);
+  sinceHurt = 0;
+  hurtFlash = 1;
+  sound('hurt');
+  for (const side of SIDES) buzz(myHands[side], 1, 150);
+  if (myHealth <= 0) {
+    knockedOut = 3;
+    for (const side of SIDES) letGo(myHands[side], V());
+    refreshButtons();
+  }
+}
+// Closest distance between two lines, checked at a few points
+function gapBetween(a0, a1, b0, b1) {
+  let best = 9, where = a0;
+  for (let i = 0; i <= 8; i++) {
+    const p = V().lerpVectors(a0, a1, i / 8), line = V().subVectors(b1, b0);
+    const t = clamp(V().subVectors(p, b0).dot(line) / (line.lengthSq() || 1), 0, 1);
+    const d = p.distanceTo(V().copy(b0).addScaledVector(line, t));
+    if (d < best) { best = d; where = p; }
+  }
+  return { gap: best, where };
+}
+function checkEnemyBlades() {
+  if (knockedOut > 0) return;
+  for (const f of fighters) {
+    if (f.state !== 'swing' || f.doneWith === f.swings) continue;
+    const [a, b] = f.blade;
+    for (const side of SIDES) {
+      const o = myHands[side].held;
+      if (!o || myHands[side].arriving) continue;
+      let block;
+      if (o.weapon?.blade) {
+        const at = (y) => V(0, y, 0).applyQuaternion(o.mesh.quaternion).add(o.pos);
+        block = gapBetween(a, b, at(o.weapon.grip), at(o.weapon.blade[1]));
+      } else block = gapBetween(a, b, o.pos, o.pos);
+      if (block.gap < (o.weapon?.shield || 0.09)) {
+        f.doneWith = f.swings;
+        burst(block.where, 0xffd27a, 18, 3.5);
+        sound('clang', block.where);
+        buzz(myHands[side], 1, 120);
+        if (net.mode === 'client') send({ t: 'parry', e: f.id }); else parried(f);
+        break;
+      }
+    }
+    if (f.doneWith === f.swings) continue;
+    const head = me.head.position, hip = me.pelvis.position;
+    if (gapBetween(a, b, head, hip).gap < 0.19) {
+      f.doneWith = f.swings;
+      hurtMe(ENEMY_DAMAGE);
+    }
+  }
+}
+function updateHealth(dt) {
+  sinceHurt += dt;
+  hurtFlash = Math.max(0, hurtFlash - dt * 2.2);
+  if (knockedOut > 0) {
+    knockedOut -= dt;
+    if (knockedOut <= 0) { knockedOut = 0; myHealth = 100; goToStart(); }
+  } else if (sinceHurt > 5) myHealth = Math.min(100, myHealth + 8 * dt);
+  tint.material.opacity = knockedOut > 0 ? 0.75 : hurtFlash * 0.4;
+  tint.visible = tint.material.opacity > 0.01;
+  $('hp').firstChild.style.width = myHealth + '%';
+}
+function goToStart() {
+  const eye = camera.getWorldPosition(V());
+  player.position.x += START.x + (net.id % MAX_PLAYERS) * 0.7 * (net.id % 2 ? 1 : -1) - eye.x;
+  player.position.z += START.z + (net.id > 1 ? 0.8 : 0) - eye.z;
+  myHands.left.fresh = myHands.right.fresh = true;
+}
+
+// ===== SPELLS =====
+const SPELLS = [{ name: 'Fire', color: 0xff8a2a }, { name: 'Gust', color: 0x9fe8ff }];
+let spell = 0;
+function nextSpell() {
+  spell = (spell + 1) % SPELLS.length;
+  $('spell').textContent = 'Spell: ' + SPELLS[spell].name;
+  buzz(myHands.right, 0.4, 40);
+}
+const fireballs = Array.from({ length: 10 }, () => ({ mesh: part(new THREE.SphereGeometry(0.09, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffb040 })), vel: V(), life: 0, mine: false, trail: 0 }));
+for (const f of fireballs) f.mesh.visible = false;
+function launch(kind, from, direction, mine) {
+  if (kind === 1) {
+    sound('gust', from);
+    for (let i = 1; i < 5; i++) burst(V().copy(from).addScaledVector(direction, i * 0.7), 0xc9f4ff, 6, 1.2 + i * 0.4);
+    return;
+  }
+  const f = fireballs.find((x) => x.life <= 0);
+  if (!f) return;
+  f.mesh.position.copy(from);
+  f.vel.copy(direction).multiplyScalar(11);
+  f.life = 2.5; f.mine = mine; f.mesh.visible = true;
+  sound('fire', from);
+}
+function cast(hand, from, direction) {
+  launch(spell, from, direction, true);
+  send({ t: 'cast', k: spell, p: pack(from), v: pack(direction) });
+  buzz(hand, 0.9, 120);
+  if (spell === 1) {
+    for (const f of fighters) {
+      if (f.state === 'off' || f.state === 'down') continue;
+      const to = V(f.pos.x - from.x, 0, f.pos.z - from.z), d = to.length();
+      if (d < 4.5 && to.divideScalar(d || 1).dot(V(direction.x, 0, direction.z).normalize()) > 0.75) hurtFighter(f, to, 3, false, 0, 6);
+    }
+    send({ t: 'gust', p: pack(from), v: pack(direction) });
+    if (net.mode !== 'client') blowObjects(from, direction);
+  }
+}
+function blowObjects(from, direction) {
+  for (const o of objects) {
+    const to = V().subVectors(o.pos, from), d = to.length();
+    if (!o.heldBy && d < 4.5 && to.divideScalar(d || 1).dot(direction) > 0.75) o.vel.addScaledVector(direction, 5).add(V(0, 1.5, 0));
+  }
+}
+function updateFireballs(dt) {
+  for (const f of fireballs) {
+    if (f.life <= 0) continue;
+    f.life -= dt;
+    const p = f.mesh.position, before = V().copy(p);
+    p.addScaledVector(f.vel, dt);
+    f.trail += dt;
+    if (f.trail > 0.03) { f.trail = 0; burst(p, 0xff7a20, 2, 0.6); }
+    let boom = f.life <= 0 || p.y < 0.08 || Math.abs(p.x) > ARENA || Math.abs(p.z) > ARENA;
+    for (const t of tables) if (Math.abs(p.x - t.x) < t.hx && Math.abs(p.z - t.z) < t.hz && p.y < t.height) boom = true;
+    if (f.mine && p.distanceTo(GONG) < GONG_SIZE) { hitGong(); boom = true; }
+    for (const e of fighters) if (e.state !== 'off' && e.state !== 'down' && touchFighter(e, before, p, 0.1)) boom = true;
+    if (!boom) continue;
+    f.life = 0;
+    f.mesh.visible = false;
+    burst(p, 0xffa030, 30, 4);
+    sound('fire', p);
+    if (f.mine) for (const e of fighters) {
+      if (e.state === 'off' || e.state === 'down') continue;
+      const to = V(e.pos.x - p.x, 0, e.pos.z - p.z), d = to.length();
+      if (d < 1.1) hurtFighter(e, d > 0.2 ? to : V(f.vel.x, 0, f.vel.z), 2, false, 0, d < 0.5 ? 38 : 20);
+    }
+  }
+}
+
+// ===== FIGHTERS: the training partner (number 0) and the enemies =====
+function makeFighter(id, look, kind, health, speed) {
+  const f = { id, body: makeCharacter(look, true), kind, spec: kind ? WEAPONS[kind] : null, maxHealth: health, health, speed,
+    pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
+    neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, fall: V(0, 0, 1), blade: [V(), V()], goal: null };
+  if (kind) {
+    f.weapon = weaponModel(kind);
+    f.body.root.add(f.weapon);
+    f.grip = gripFor(f.spec, 'right');
+  }
+  return f;
+}
+const PARTNER_SPOT = V(1.6, 0, -2.6);
+const fighters = [
+  makeFighter(0, PERSON_LOOK, null, 1, 0),
+  makeFighter(1, RAIDER_LOOK, 'sword', 80, 1.5),
+  makeFighter(2, RAIDER_LOOK, 'axe', 85, 1.4),
+  makeFighter(3, BRUTE_LOOK, 'mace', 150, 1.05),
+  makeFighter(4, RAIDER_LOOK, 'sword', 80, 1.7),
+  makeFighter(5, BRUTE_LOOK, 'axe', 160, 1.0),
+];
+fighters[0].state = 'idle';
+fighters[0].pos.copy(PARTNER_SPOT);
+fighters[0].yaw = Math.atan2(PARTNER_SPOT.x - START.x, PARTNER_SPOT.z - START.z);
+const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'down'];
+const enter = (f, state) => { f.state = state; f.t = 0; };
+
+let wave = 0, waveOn = false, nextWave = 0;
+function startWave() {
+  waveOn = true;
+  wave++;
+  const count = Math.min(MAX_ENEMIES, fighters.length - 1, wave + friends.size);
+  const order = wave < 3 ? [1, 2, 4, 3, 5] : [3, 1, 2, 5, 4];
+  order.slice(0, count).forEach((id, i) => {
+    const f = fighters[id], [x, z] = GATES[(i + wave) % GATES.length];
+    f.pos.set(x * 0.93, 0, z * 0.93);
+    f.yaw = Math.atan2(x, z);
+    f.health = f.maxHealth;
+    for (const v of [f.vel, f.lean, f.leanVel, f.headTip, f.headTipVel]) v.set(0, 0, 0);
+    f.stagger = f.twist = f.twistVel = 0;
+    f.wait = 0.5 + i * 0.6;
+    f.body.feet.left.ready = f.body.feet.right.ready = false;
+    enter(f, 'walk');
+  });
+}
+function stopWaves() {
+  waveOn = false; wave = 0; nextWave = 0;
+  for (const f of fighters) if (f.id && f.state !== 'off') { burst(f.neck, 0xb8a78c, 20, 1.5); enter(f, 'off'); }
+}
+function hitGong() {
+  if (gongRest > 0) return;
+  gongRest = 2; gongSwing = 1;
+  sound('gong', GONG);
+  if (net.mode === 'client') send({ t: 'wave' }); else gongRung();
+}
+function gongRung() {
+  if (waveOn) return;
+  nextWave = 0;
+  startWave();
+}
+function updateWaves(dt) {
+  if (waveOn && fighters.every((f) => !f.id || f.state === 'off' || f.state === 'down')) {
+    waveOn = false;
+    nextWave = 7;
+    sound('win');
+  } else if (nextWave > 0) {
+    nextWave -= dt;
+    if (nextWave <= 0) startWave();
+  }
+  // Everyone is knocked out at the same time: the fight is over
+  if (waveOn && myHealth <= 0 && [...friends.values()].every((p) => p.health <= 0)) stopWaves();
+}
+
+// Everyone enemies can chase
+function targets() {
+  const list = myHealth > 0 ? [eyePos] : [];
+  for (const p of friends.values()) if (p.health > 0) list.push(p.eye);
+  return list;
+}
+
+function hurtFighter(f, direction, power, onHead, twist, damage) {
+  if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(direction), w: r3(power), h: onHead ? 1 : 0, s: r3(twist), m: r3(damage) });
+  else applyHit(f, direction, power, onHead, twist, damage);
+}
+function applyHit(f, direction, power, onHead, side, damage) {
+  if (f.state === 'off' || f.state === 'down') return;
   const p = clamp(power, 0.6, 3) * STUMBLE;
   const push = V(direction.x, 0, direction.z);
   if (push.lengthSq() < 0.001) push.set(0, 0, -1);
   push.normalize();
-  person.vel.addScaledVector(push, p * 0.95);
-  person.leanVel.addScaledVector(push, p * (onHead ? 1.1 : 1.4));
-  person.headTipVel.addScaledVector(push, p * (onHead ? 5 : -2));
-  person.twistVel += side * p * 2.2;
-  person.stagger = Math.min(1.3, person.stagger + 0.45 + p * 0.25);
-  person.body.blink = 0.35;
+  f.vel.addScaledVector(push, p * 0.95);
+  f.leanVel.addScaledVector(push, p * (onHead ? 1.1 : 1.4));
+  f.headTipVel.addScaledVector(push, p * (onHead ? 5 : -2));
+  f.twistVel += side * p * 2.2;
+  f.stagger = Math.min(1.3, f.stagger + 0.45 + p * 0.25);
+  f.body.blink = 0.35;
+  if (!f.id) return; // the training partner never gets knocked out
+  f.health -= damage;
+  if (f.health <= 0) { f.fall.copy(push); enter(f, 'down'); }
+  else if (p > 1.1 || f.state === 'windup') { enter(f, 'stunned'); f.wait = 0.4; }
 }
-function updatePerson(dt) {
-  const p = person;
-  p.time += dt;
-  p.pos.addScaledVector(p.vel, dt);
-  p.vel.multiplyScalar(Math.exp(-2.6 * dt));
-  p.stagger = Math.max(0, p.stagger - dt);
-  const wobble = Math.min(1, p.stagger);
-  p.leanVel.addScaledVector(p.lean, -42 * dt).multiplyScalar(Math.exp(-5 * dt));
-  p.lean.addScaledVector(p.leanVel, dt);
-  if (p.lean.length() > 0.6) p.lean.multiplyScalar(0.6 / p.lean.length());
-  p.headTipVel.addScaledVector(p.headTip, -110 * dt).multiplyScalar(Math.exp(-9 * dt));
-  p.headTip.addScaledVector(p.headTipVel, dt);
-  if (p.headTip.length() > 0.7) p.headTip.multiplyScalar(0.7 / p.headTip.length());
-  p.twistVel = (p.twistVel - p.twist * 45 * dt) * Math.exp(-6 * dt);
-  p.twist = clamp(p.twist + p.twistVel * dt, -0.7, 0.7);
-  keepOutOfTables(p.pos, 0.25);
+function parried(f) {
+  if (f.state === 'off' || f.state === 'down') return;
+  enter(f, 'stunned');
+  f.wait = 1;
+  f.stagger = Math.max(f.stagger, 0.8);
+  f.vel.add(V(0, 0, 1.4).applyQuaternion(yawTurn(f.yaw)));
+}
 
-  // Walking into them gives a gentle nudge
-  const eye = camera.getWorldPosition(V());
-  const gap = V(p.pos.x - eye.x, 0, p.pos.z - eye.z), dist = gap.length();
-  if (dist < 0.36 && dist > 0.001) p.pos.addScaledVector(gap, (0.36 - dist) / dist);
+function think(f, dt) {
+  let goal = null, distance = 99;
+  for (const p of targets()) {
+    const d = Math.hypot(p.x - f.pos.x, p.z - f.pos.z);
+    if (d < distance) { goal = p; distance = d; }
+  }
+  const slow = f.maxHealth > 100 ? 1.35 : 1;
+  if (goal && f.state !== 'stunned') {
+    const want = Math.atan2(f.pos.x - goal.x, f.pos.z - goal.z), diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
+    f.yaw += diff * (1 - Math.exp(-(f.state === 'swing' ? 1 : 6) * dt));
+  }
+  const step = V();
+  if (f.state === 'walk') {
+    f.wait -= dt;
+    if (goal && distance > 1.15) step.set(0, 0, -f.speed).applyQuaternion(yawTurn(f.yaw));
+    else if (goal && distance < 0.8) step.set(0, 0, 0.8).applyQuaternion(yawTurn(f.yaw));
+    const busy = fighters.filter((o) => o.state === 'windup' || o.state === 'swing').length;
+    if (goal && distance < 1.35 && f.wait <= 0 && busy < 2) { f.swings++; enter(f, 'windup'); }
+  } else if (f.state === 'windup' && f.t > 0.6 * slow) enter(f, 'swing');
+  else if (f.state === 'swing') {
+    step.set(0, 0, -0.5).applyQuaternion(yawTurn(f.yaw));
+    if (f.t > 0.34) enter(f, 'recover');
+  } else if (f.state === 'recover' && f.t > 0.5 * slow) { enter(f, 'walk'); f.wait = 0.4 + Math.random() * 1.1; }
+  else if (f.state === 'stunned' && f.t > f.wait) { enter(f, 'walk'); f.wait = 0.3 + Math.random() * 0.6; }
 
-  const yaw = p.yaw + p.twist, turn = yawTurn(yaw);
-  const breathe = Math.sin(p.time * 1.6) * 0.004;
-  const sway = V(Math.sin(p.time * 11), 0, 0).multiplyScalar(0.05 * wobble).applyQuaternion(turn);
-  const hip = V(p.pos.x, 0.93 - wobble * 0.06, p.pos.z).addScaledVector(p.lean, 0.1);
-  const lean = V().copy(p.lean).add(sway);
-  const spine = V(lean.x, 1, lean.z).normalize();
-  p.neck.copy(hip).addScaledVector(spine, 0.51 + breathe);
-  const tip = V(lean.x * 0.7 + p.headTip.x, 1, lean.z * 0.7 + p.headTip.z).normalize();
-  const headQuat = new THREE.Quaternion().setFromUnitVectors(UP, tip).multiply(turn);
-  p.headPos.copy(p.neck).addScaledVector(tip, 0.18);
+  const before = V().copy(f.pos);
+  f.pos.addScaledVector(step, dt);
+  for (const o of fighters) {
+    if (o === f || o.state === 'off' || o.state === 'down') continue;
+    const dx = f.pos.x - o.pos.x, dz = f.pos.z - o.pos.z, d = Math.hypot(dx, dz) || 0.01;
+    if (d < 0.75) { f.pos.x += dx / d * (0.75 - d) * 0.3; f.pos.z += dz / d * (0.75 - d) * 0.3; }
+  }
+  keepOutOfTables(f.pos, 0.28);
+  // Stuck behind something: walk around it
+  const wanted = step.length() * dt;
+  if (f.state === 'walk' && wanted > 0 && Math.hypot(f.pos.x - before.x, f.pos.z - before.z) < wanted * 0.5) {
+    f.pos.addScaledVector(V(f.id % 2 ? 1 : -1, 0, 0).applyQuaternion(yawTurn(f.yaw)), wanted * 1.3);
+    keepOutOfTables(f.pos, 0.28);
+  }
+}
 
-  const hands = {};
+// Where the weapon hand goes, and which way the weapon points: [hand x, y, z, weapon x, y, z]
+const GUARD = [0.22, -0.32, -0.36, -0.25, 1, -0.45], RAISED = [0.36, 0.2, -0.05, 0.25, 0.8, 0.55];
+const MIDDLE = [0.1, -0.05, -0.6, -0.05, 0.35, -1], ENDING = [-0.25, -0.45, -0.5, -0.75, -0.45, -0.7];
+const blendPose = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+function swingPose(f) {
+  const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+  if (f.state === 'windup') return blendPose(GUARD, RAISED, smooth(f.t / 0.4));
+  if (f.state === 'swing') return f.t < 0.15 ? blendPose(RAISED, MIDDLE, f.t / 0.15) : blendPose(MIDDLE, ENDING, clamp((f.t - 0.15) / 0.15, 0, 1));
+  if (f.state === 'recover') return blendPose(ENDING, GUARD, smooth(f.t / 0.5));
+  return GUARD;
+}
+
+function updateFighter(f, dt) {
+  f.body.root.visible = f.state !== 'off';
+  if (f.state === 'off') return;
+  f.t += dt;
+  f.time += dt;
+  const boss = net.mode !== 'client';
+  if (boss) {
+    if (f.id && f.state !== 'down') think(f, dt);
+    f.pos.addScaledVector(f.vel, dt);
+    f.vel.multiplyScalar(Math.exp(-2.6 * dt));
+    f.stagger = Math.max(0, f.stagger - dt);
+    f.leanVel.addScaledVector(f.lean, -42 * dt).multiplyScalar(Math.exp(-5 * dt));
+    f.lean.addScaledVector(f.leanVel, dt);
+    if (f.lean.length() > 0.6) f.lean.multiplyScalar(0.6 / f.lean.length());
+    f.headTipVel.addScaledVector(f.headTip, -110 * dt).multiplyScalar(Math.exp(-9 * dt));
+    f.headTip.addScaledVector(f.headTipVel, dt);
+    if (f.headTip.length() > 0.7) f.headTip.multiplyScalar(0.7 / f.headTip.length());
+    f.twistVel = (f.twistVel - f.twist * 45 * dt) * Math.exp(-6 * dt);
+    f.twist = clamp(f.twist + f.twistVel * dt, -0.7, 0.7);
+    // Walking into them gives a gentle nudge
+    const room = f.id ? 0.5 : 0.36;
+    if (f.state !== 'down') for (const p of targets()) {
+      const gap = V(f.pos.x - p.x, 0, f.pos.z - p.z), d = gap.length();
+      if (d < room && d > 0.001) f.pos.addScaledVector(gap, (room - d) / d);
+    }
+    keepOutOfTables(f.pos, 0.25);
+    if (f.state === 'down' && f.t > 2.6) { burst(V(f.pos.x, 0.3, f.pos.z), 0xb8a78c, 24, 1.6); enter(f, 'off'); return; }
+  } else if (f.goal) {
+    const k = 1 - Math.exp(-14 * dt), g = f.goal;
+    if (Math.hypot(g.x - f.pos.x, g.z - f.pos.z) > 2) f.pos.set(g.x, 0, g.z);
+    f.pos.x += (g.x - f.pos.x) * k; f.pos.z += (g.z - f.pos.z) * k;
+    f.yaw += Math.atan2(Math.sin(g.yaw - f.yaw), Math.cos(g.yaw - f.yaw)) * k;
+    for (const [v, x, z] of [[f.lean, g.lx, g.lz], [f.headTip, g.hx, g.hz]]) { v.x += (x - v.x) * k; v.z += (z - v.z) * k; }
+    f.twist += (g.twist - f.twist) * k;
+    f.stagger += (g.stagger - f.stagger) * k;
+  }
+
+  const yaw = f.yaw + f.twist, turn = yawTurn(yaw), wobble = Math.min(1, f.stagger);
+  const fallen = f.state === 'down' ? Math.min(1, f.t / 0.55) ** 2 : 0;
+  const breathe = Math.sin(f.time * 1.6) * 0.004;
+  const sway = V(Math.sin(f.time * 11) * 0.05 * wobble, 0, 0).applyQuaternion(turn);
+  const hip = V(f.pos.x, (0.93 - wobble * 0.06) * (1 - fallen) + 0.15 * fallen, f.pos.z).addScaledVector(f.lean, 0.1);
+  const lean = V().copy(f.lean).add(sway).multiplyScalar(1 - fallen).addScaledVector(f.fall, fallen * 1.2);
+  const spine = V(lean.x, 1 - fallen * 0.98, lean.z).normalize();
+  f.neck.copy(hip).addScaledVector(spine, 0.51 + breathe);
+  const tip = V(lean.x * (0.7 + fallen * 0.3) + f.headTip.x * (1 - fallen), 1 - fallen * 0.95, lean.z * (0.7 + fallen * 0.3) + f.headTip.z * (1 - fallen)).normalize();
+  const headQuat = Q().setFromUnitVectors(UP, tip).multiply(turn);
+  f.headPos.copy(f.neck).addScaledVector(tip, 0.18);
+
+  const hands = {}, flat = fallen;
   for (const side of SIDES) {
     const s = sign[side];
-    const wave = Math.sin(p.time * 13 + s) * 0.1 * wobble;
-    const rest = V(s * 0.27, -0.6 + breathe, -0.03), balance = V(s * 0.55, -0.12 + wave, -0.24 + wave);
-    const pos = rest.lerp(balance, wobble).applyQuaternion(turn).add(p.neck);
-    const hang = yawTurn(-s * Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.PI / 2 * (1 - wobble * 0.8)));
-    hands[side] = { pos, quat: new THREE.Quaternion().copy(turn).multiply(hang.slerp(new THREE.Quaternion(), wobble * 0.7)) };
-    const c = 0.22 - wobble * 0.17;
-    curlFingers(p.body.arms[side].hand, [c, c, c * 1.1, c * 1.2, c * 1.3], dt);
+    const wave = Math.sin(f.time * 13 + s) * 0.1 * wobble;
+    const armed = f.spec && !flat;
+    const rest = armed && side === 'left' ? V(-0.2, -0.36, -0.32) : V(s * 0.27, -0.6 + breathe, -0.03);
+    const balance = V(s * 0.55, -0.12 + wave, -0.24 + wave);
+    const loose = armed && side === 'left' ? 1 : 0;
+    const pos = rest.lerp(balance, wobble).applyQuaternion(turn).add(f.neck);
+    if (flat) pos.lerp(V(s * 0.5, 0, 0).applyQuaternion(turn).add(f.neck).setY(0.06), flat);
+    const hang = yawTurn(-s * Math.PI / 2).multiply(Q().setFromAxisAngle(V(1, 0, 0), -Math.PI / 2 * (1 - wobble * 0.8)));
+    if (loose) hang.copy(tilt({ side }));
+    let quat = Q().copy(turn).multiply(hang.slerp(Q(), wobble * 0.7));
+    if (f.spec && side === 'right') {
+      const p = swingPose(f);
+      const way = V(p[3], p[4], p[5]).normalize().applyQuaternion(turn);
+      const weaponQuat = Q().setFromUnitVectors(UP, way).multiply(turn);
+      quat = Q().copy(weaponQuat).multiply(Q().copy(f.grip.turn).invert());
+      if (!flat) pos.set(p[0], p[1] - wobble * 0.1, p[2]).applyQuaternion(turn).add(f.neck);
+      f.weapon.quaternion.copy(weaponQuat);
+      f.weapon.position.copy(f.grip.offset).applyQuaternion(quat).add(pos);
+      f.weapon.visible = !flat;
+      f.spec.blade.forEach((y, i) => f.blade[i].set(0, y, 0).applyQuaternion(weaponQuat).add(f.weapon.position));
+    }
+    hands[side] = { pos, quat };
+    const c = f.spec ? 0.9 : 0.2;
+    curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt);
   }
-  poseCharacter(p.body, { hip, neck: p.neck, yaw, headPos: p.headPos, headQuat, hands }, dt);
-  p.body.blink = Math.max(0, p.body.blink - dt);
-  if (p.time % 3.7 < 0.12) p.body.blink = Math.max(p.body.blink, 0.03);
-  for (const eye of p.body.eyes) eye.scale.y = p.body.blink > 0 ? 0.15 : 1;
-  p.body.mouth.scale.set(1.7 - wobble * 0.6, 0.3 + wobble * 1.1, 0.5);
+  poseCharacter(f.body, { hip, neck: f.neck, yaw, headPos: f.headPos, headQuat, hands }, dt);
+  f.body.blink = Math.max(0, f.body.blink - dt);
+  if (f.time % 3.7 < 0.12) f.body.blink = Math.max(f.body.blink, 0.03);
+  for (const eye of f.body.eyes) eye.scale.y = f.body.blink > 0 || fallen ? 0.15 : 1;
+  f.body.mouth.scale.set(1.7 - wobble * 0.6, 0.3 + wobble * 1.1, 0.5);
 }
 
 // Did something moving from a to b touch them? Returns where, or null.
-function touchPerson(a, b, r) {
+function touchFighter(f, a, b, r) {
   const move = V().subVectors(b, a), len2 = move.lengthSq();
-  const nearest = (x, y, z) => {
-    const t = len2 > 1e-9 ? clamp(((x - a.x) * move.x + (y - a.y) * move.y + (z - a.z) * move.z) / len2, 0, 1) : 1;
+  const nearest = (c) => {
+    const t = len2 > 1e-9 ? clamp(V().subVectors(c, a).dot(move) / len2, 0, 1) : 1;
     return V().copy(a).addScaledVector(move, t);
   };
-  const h = person.headPos, atHead = nearest(h.x, h.y, h.z);
-  if (atHead.distanceTo(h) < 0.12 + r) return { head: true, centre: h, point: atHead };
-  const hip = person.body.pelvis.position, n = person.neck;
+  const atHead = nearest(f.headPos);
+  if (atHead.distanceTo(f.headPos) < 0.12 + r) return { head: true, centre: f.headPos, point: atHead };
+  const hip = f.body.pelvis.position;
   for (let i = 0; i <= 4; i++) {
-    const c = V().lerpVectors(hip, n, i / 4), at = nearest(c.x, c.y, c.z);
+    const c = V().lerpVectors(hip, f.neck, i / 4), at = nearest(c);
     if (at.distanceTo(c) < 0.165 + r) return { head: false, centre: c, point: at };
   }
   return null;
 }
-// Which way a hit twists them: +1 or -1 depending on the shoulder it lands on
+// Which way a hit twists them, depending on the shoulder it lands on
 function twistSide(hit, direction) {
   const dx = hit.point.x - hit.centre.x, dz = hit.point.z - hit.centre.z;
   return clamp((dz * direction.x - dx * direction.z) * 8, -1, 1);
 }
-function checkPunch(hand, dt) {
-  hand.cooldown = Math.max(0, hand.cooldown - dt);
-  const speed = hand.vel.length();
-  if (hand.cooldown > 0 || speed < PUNCH_SPEED) return;
-  const tip = hand.held ? V().copy(hand.held.pos) : V(0, 0, -0.05).applyQuaternion(hand.quat).add(hand.pos);
-  const before = V().copy(tip).addScaledVector(hand.vel, -Math.min(dt, 0.05));
-  const reach = hand.held ? Math.min(0.2, hand.held.half.length() * 0.7) : 0.05;
-  const hit = touchPerson(before, tip, reach);
-  if (!hit) return;
-  // Only counts when moving towards them, so pulling away does nothing
-  if (V().subVectors(hit.centre, before).dot(hand.vel) <= 0) return;
-  const direction = V().copy(hand.vel).normalize();
-  hitPerson(direction, speed * 0.5, hit.head, twistSide(hit, direction));
-  hand.cooldown = 0.4;
-  buzz(hand, 0.9, 90);
-}
-function objectsHitPerson(dt) {
+function objectsHitFighters(dt) {
   for (const o of objects) {
     if (o.heldBy) continue;
-    const r = Math.min(o.half.x, o.half.y, o.half.z);
-    const before = V().copy(o.pos).addScaledVector(o.vel, -dt);
-    const hit = touchPerson(before, o.pos, r);
-    if (hit) {
-      const out = V(hit.point.x - hit.centre.x, 0, hit.point.z - hit.centre.z);
-      if (out.lengthSq() < 1e-6) out.set(-o.vel.x, 0, -o.vel.z);
-      if (out.lengthSq() < 1e-6) out.set(0, 0, 1);
-      out.normalize();
-      const into = -out.dot(o.vel);
-      if (into > 1.5) {
-        const direction = V().copy(o.vel).normalize();
-        hitPerson(direction, 0.4 + into * 0.16, hit.head, twistSide(hit, direction));
-      }
-      if (into > 0) o.vel.addScaledVector(out, into * 1.35);
-      const keep = (hit.head ? 0.12 : 0.165) + r + 0.005;
-      o.pos.x = hit.centre.x + out.x * keep;
-      o.pos.z = hit.centre.z + out.z * keep;
-    } else if (o.pos.y < 0.85) {
-      // Legs
-      const dx = o.pos.x - person.pos.x, dz = o.pos.z - person.pos.z, d = Math.hypot(dx, dz), keep = 0.16 + r;
-      if (d < keep && d > 0.001) {
-        o.pos.x += dx / d * (keep - d); o.pos.z += dz / d * (keep - d);
-        const into = -(o.vel.x * dx + o.vel.z * dz) / d;
-        if (into > 0) { o.vel.x += dx / d * into * 1.4; o.vel.z += dz / d * into * 1.4; }
-        if (into > 3) hitPerson(V(-dx / d, 0, -dz / d), 0.6, false, 0);
+    const r = Math.min(0.06, o.half.x, o.half.y, o.half.z) + (o.weapon ? 0.06 : o.round ? o.half.x - 0.055 : 0.03);
+    for (const f of fighters) {
+      if (f.state === 'off' || f.state === 'down') continue;
+      const before = V().copy(o.pos).addScaledVector(o.vel, -dt);
+      const hit = touchFighter(f, before, o.pos, r);
+      if (hit) {
+        const out = V(hit.point.x - hit.centre.x, 0, hit.point.z - hit.centre.z);
+        if (out.lengthSq() < 1e-6) out.set(-o.vel.x, 0, -o.vel.z);
+        if (out.lengthSq() < 1e-6) out.set(0, 0, 1);
+        out.normalize();
+        const into = -out.dot(o.vel);
+        if (into > 1.5) {
+          const direction = V().copy(o.vel).normalize();
+          applyHit(f, direction, 0.4 + into * 0.16, hit.head, twistSide(hit, direction), into * (o.weapon ? 6 : 2));
+          burst(hit.point, 0xffffff, 8, 2);
+          sound('thud', hit.point);
+        }
+        if (into > 0) o.vel.addScaledVector(out, into * 1.35);
+        const keep = (hit.head ? 0.12 : 0.165) + r + 0.005;
+        o.pos.x = hit.centre.x + out.x * keep;
+        o.pos.z = hit.centre.z + out.z * keep;
+      } else if (o.pos.y < 0.85) {
+        // Legs
+        const dx = o.pos.x - f.pos.x, dz = o.pos.z - f.pos.z, d = Math.hypot(dx, dz), keep = 0.16 + r;
+        if (d < keep && d > 0.001) {
+          o.pos.x += dx / d * (keep - d); o.pos.z += dz / d * (keep - d);
+          const into = -(o.vel.x * dx + o.vel.z * dz) / d;
+          if (into > 0) { o.vel.x += dx / d * into * 1.4; o.vel.z += dz / d * into * 1.4; }
+          if (into > 3) applyHit(f, V(-dx / d, 0, -dz / d), 0.6, false, 0, 4);
+        }
       }
     }
   }
@@ -696,7 +1468,7 @@ const forward = V(), right = V();
 // x: left/right, y: forward/back (forward is negative, like a thumbstick)
 function movePlayer(x, y, dt) {
   const amount = Math.hypot(x, y);
-  if (amount < DEADZONE) return;
+  if (amount < DEADZONE || knockedOut > 0) return;
   if (amount > 1) { x /= amount; y /= amount; }
   camera.getWorldDirection(forward);
   forward.y = 0;
@@ -705,7 +1477,7 @@ function movePlayer(x, y, dt) {
   right.crossVectors(forward, UP);
   const eye = camera.getWorldPosition(V()), goal = V().copy(eye);
   goal.addScaledVector(forward, -y * MOVE_SPEED * dt).addScaledVector(right, x * MOVE_SPEED * dt);
-  keepOutOfTables(goal, 0.12);
+  keepOutOfTables(goal, 0.15);
   // Never shove the view further than a normal step
   const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * dt;
   if (step.length() > most) step.multiplyScalar(most / step.length());
@@ -723,129 +1495,484 @@ function turnPlayer(radians) {
   myHands.left.fresh = myHands.right.fresh = true;
 }
 
-let readyToTurn = true, readyToReset = true;
+// ----- Height adjuster: lifts or lowers you, and remembers it for next time -----
+let height = 0;
+function setHeight(metres) {
+  height = clamp(metres, -0.6, 0.8);
+  player.position.y = height;
+  try { localStorage.setItem('vr-height', height.toFixed(3)); } catch {}
+}
+try { setHeight(Number(localStorage.getItem('vr-height')) || 0); } catch {}
+
+let readyToTurn = true, wasPressed = {};
 function updateVR(dt) {
+  if (knockedOut > 0) return;
   const leftAxes = myHands.left.source?.gamepad?.axes;
   if (leftAxes) movePlayer(leftAxes[2] ?? 0, leftAxes[3] ?? 0, dt);
   const turn = myHands.right.source?.gamepad?.axes[2] ?? 0;
   if (readyToTurn && Math.abs(turn) > 0.7) { turnPlayer(-Math.sign(turn) * rad(SNAP_TURN)); readyToTurn = false; }
   else if (Math.abs(turn) < 0.3) readyToTurn = true;
-  const a = !!myHands.right.source?.gamepad?.buttons[4]?.pressed;
-  if (a && readyToReset) resetAll();
-  readyToReset = !a;
+  // Hold Y to get taller, X to get shorter, or press both to go back to normal
+  const buttons = myHands.left.source?.gamepad?.buttons;
+  const shorter = !!buttons?.[4]?.pressed, taller = !!buttons?.[5]?.pressed;
+  if (shorter && taller) setHeight(0);
+  else if (shorter || taller) {
+    const old = height;
+    setHeight(height + (taller ? 1 : -1) * HEIGHT_SPEED * dt);
+    // A small tick every 5 cm
+    if (Math.floor(old * 20) !== Math.floor(height * 20)) buzz(myHands.left, 0.25, 20);
+  }
+  // Right controller: A resets the items, B changes spell, clicking the stick is slow motion
+  const right = myHands.right.source?.gamepad?.buttons;
+  const pressed = { reset: !!right?.[4]?.pressed, spell: !!right?.[5]?.pressed, slow: !!right?.[3]?.pressed };
+  if (pressed.reset && !wasPressed.reset) resetAll();
+  if (pressed.spell && !wasPressed.spell) nextSpell();
+  if (pressed.slow && !wasPressed.slow) toggleSlow();
+  wasPressed = pressed;
 }
 
-const tilt = (hand) => new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -sign[hand.side] * rad(HAND_ROLL));
-// Hands sit in front of you when there are no controllers
-function restingHand(hand, eye) {
-  const s = sign[hand.side];
-  const lookWay = camera.getWorldQuaternion(new THREE.Quaternion());
-  const rest = V(s * Math.min(0.22, 0.04 + camera.aspect * 0.2), -0.25, -0.44).applyQuaternion(yawTurn(myYaw)).add(eye);
-  const punch = V(s * 0.04, -0.1, -0.72).applyQuaternion(lookWay).add(eye);
-  const amount = hand.punch > 0 ? Math.sin(Math.min(1, (0.36 - hand.punch) / 0.36) * Math.PI) : 0;
-  hand.pos.copy(rest.lerp(punch, amount));
-  hand.quat.copy(lookWay).multiply(tilt(hand));
-  hand.punch = Math.max(0, hand.punch - dtNow);
+// Slow motion, only when playing alone
+let slowTime = 0;
+function toggleSlow() {
+  if (net.mode !== 'solo') return;
+  slowTime = slowTime > 0 ? 0 : 5;
+  buzz(myHands.right, 0.6, 80);
 }
-let dtNow = 0;
+
+const tilt = (hand) => Q().setFromAxisAngle(V(0, 0, 1), -sign[hand.side] * rad(HAND_ROLL));
+// Hands sit in front of you when there are no controllers
+function restingHand(hand, eye, dt) {
+  const s = sign[hand.side];
+  const lookWay = camera.getWorldQuaternion(Q());
+  const spot = (x, y, z) => V(x, y, z).applyQuaternion(lookWay).add(eye);
+  const rest = V(s * Math.min(0.22, 0.04 + camera.aspect * 0.2), -0.25, -0.44).applyQuaternion(yawTurn(myYaw)).add(eye);
+  hand.quat.copy(lookWay).multiply(tilt(hand));
+  const t = 1 - hand.attack, mix = (a, b, k) => a + (b - a) * clamp(k, 0, 1);
+  if (hand.attack <= 0) hand.pos.copy(rest);
+  else if (hand.held?.weapon?.blade) {
+    // Swing: lift back, cut across, return
+    const lift = clamp(t / 0.3, 0, 1), cut = clamp((t - 0.3) / 0.3, 0, 1), back = clamp((t - 0.65) / 0.35, 0, 1);
+    const swing = spot(mix(s * 0.32, -s * 0.12, cut), mix(0.02, -0.3, cut), mix(-0.3, -0.34, cut) - Math.sin(cut * Math.PI) * 0.32);
+    hand.pos.copy(rest).lerp(swing, lift * (1 - back));
+    const angle = mix(mix(0, 0.7, lift), -1.15, cut) * (1 - back);
+    hand.quat.copy(lookWay).multiply(Q().setFromAxisAngle(V(1, 0, 0), angle)).multiply(tilt(hand));
+  } else hand.pos.copy(rest).lerp(spot(s * 0.04, -0.1, -0.72), Math.sin(t * Math.PI));
+  hand.attack = Math.max(0, hand.attack - dt / (hand.held?.weapon ? 0.55 : 0.36));
+}
+
+function updateSpellHand(hand, trigger, dt) {
+  // Hold the trigger with an empty hand to charge a spell, let go to cast it
+  const orb = hand.orb;
+  if (trigger > 0.5 && !hand.held && !hand.wasGripping && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55);
+  else if (hand.charge > 0) {
+    if (hand.charge >= 1 && trigger <= 0.5 && !hand.held && knockedOut <= 0) cast(hand, V().copy(hand.pos).addScaledVector(pointing(hand), 0.12), pointing(hand));
+    hand.charge = 0;
+  }
+  orb.visible = hand.charge > 0.05;
+  if (!orb.visible) return;
+  orb.position.copy(V(0, -0.075, -0.03).applyQuaternion(hand.quat).add(hand.pos));
+  orb.scale.setScalar(hand.charge * (1 + Math.sin(performance.now() * 0.02) * 0.08));
+  orb.material.color.set(SPELLS[spell].color);
+}
 
 function updatePlayer(dt) {
-  dtNow = dt;
   const inVR = renderer.xr.isPresenting;
   player.updateMatrixWorld(true);
-  const eye = camera.getWorldPosition(V());
-  const headQuat = camera.getWorldQuaternion(new THREE.Quaternion());
+  const eye = camera.getWorldPosition(eyePos);
+  const headQuat = camera.getWorldQuaternion(Q());
 
   // The body follows the head, and lets you look around a little first
   const facing = camera.getWorldDirection(V());
   if (Math.hypot(facing.x, facing.z) > 0.25) {
-    const diff = Math.atan2(Math.sin(Math.atan2(-facing.x, -facing.z) - myYaw), Math.cos(Math.atan2(-facing.x, -facing.z) - myYaw));
+    const want = Math.atan2(-facing.x, -facing.z), diff = Math.atan2(Math.sin(want - myYaw), Math.cos(want - myYaw));
     const free = me.vel.length() > 0.4 || !inVR ? 0 : 0.5;
     if (Math.abs(diff) > free) myYaw += (diff - Math.sign(diff) * free) * (1 - Math.exp(-8 * dt));
   }
 
   for (const side of SIDES) {
     const hand = myHands[side];
-    let curls;
+    let curls, trigger = 0;
     if (inVR && hand.controller) {
       hand.controller.getWorldPosition(hand.pos);
       hand.controller.getWorldQuaternion(hand.quat);
       hand.pos.add(V(0, 0, 0.05).applyQuaternion(hand.quat));
       hand.quat.multiply(tilt(hand));
-      const b = hand.source.gamepad?.buttons ?? [];
-      const trigger = b[0]?.value ?? 0, grip = b[1]?.value ?? 0;
+      const b = hand.source.gamepad?.buttons ?? [], grip = b[1]?.value ?? 0;
+      trigger = b[0]?.value ?? 0;
       const thumb = [3, 4, 5].some((i) => b[i]?.touched) ? 0.7 : grip * 0.9;
       curls = [thumb, 0.08 + trigger * 0.92, 0.08 + grip * 0.92, 0.1 + grip * 0.9, 0.12 + grip * 0.88];
     } else {
-      restingHand(hand, eye);
-      const c = hand.punch > 0 ? 1 : 0.25;
+      restingHand(hand, eye, dt);
+      const c = hand.attack > 0 ? 1 : 0.25;
       curls = [c * 0.8, c, c, c, c];
     }
-    if (hand.fresh) { hand.last.copy(hand.pos); hand.vel.set(0, 0, 0); hand.fresh = false; }
+    if (hand.fresh) { hand.last.copy(hand.pos); hand.vel.set(0, 0, 0); hand.fresh = false; hand.points = null; }
     const v = V().subVectors(hand.pos, hand.last).divideScalar(Math.max(dt, 0.001));
     hand.last.copy(hand.pos);
     hand.vel.lerp(v, 1 - Math.exp(-35 * dt));
 
+    hand.aim.visible = false;
     if (inVR && hand.controller) {
       const grip = hand.source.gamepad?.buttons[1]?.value ?? 0;
       const gripping = hand.wasGripping ? grip > 0.3 : grip > 0.6;
-      if (gripping && !hand.wasGripping) tryGrab(hand);
+      if (gripping && !hand.wasGripping && knockedOut <= 0) tryGrab(hand);
       if (!gripping && hand.wasGripping) letGo(hand);
       hand.wasGripping = gripping;
+      // A small light shows what you would pull towards you
+      const far = !gripping && !hand.held && trigger < 0.3 && !nearestObject(hand) && aimedObject(hand.pos, pointing(hand), PULL_REACH, 0.97);
+      if (far) { hand.aim.visible = true; hand.aim.position.copy(far.pos).add(V(0, far.ext.y + 0.07, 0)); }
     }
-    carry(hand);
-    checkPunch(hand, dt);
-    if (hand.held) curls = curls.map((_, i) => hand.held.curl * (i ? 1 : 0.8));
+    updateSpellHand(hand, trigger, dt);
+    carry(hand, dt);
+    checkHits(hand, dt);
+    if (hand.charge > 0) curls = [0.3, 0.45, 0.4, 0.4, 0.4];
+    if (hand.held && !hand.arriving) curls = curls.map((_, i) => hand.held.curl * (i ? 1 : 0.8));
     curlFingers(me.arms[side].hand, curls, dt);
   }
+  lastSpot.copy(player.position);
 
-  const headPos = V(0, -0.02, 0.09).applyQuaternion(headQuat).add(eye);
-  const turn = yawTurn(myYaw);
-  const neck = V(0, -0.17, 0.02).applyQuaternion(turn).add(headPos);
-  const hip = V(neck.x, clamp(eye.y * 0.58, 0.25, 1.1), neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
-  if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2, neck.y - 0.3);
-  poseCharacter(me, { hip, neck, yaw: myYaw, headPos, headQuat, hands: myHands }, dt);
-  const seeMyself = !inVR && viewMode > 0;
-  me.head.visible = me.neck.visible = seeMyself;
+  poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw), yaw: myYaw, headQuat, hands: myHands }, dt);
+  me.head.visible = me.neck.visible = !inVR && viewMode > 0;
   me.mouth.scale.set(1.7, 0.3, 0.5);
+
+  const left = myHands.left, full = Math.max(0.01, myHealth / 100);
+  barBack.visible = barFill.visible = inVR && !!left.controller;
+  barBack.quaternion.copy(left.quat); barFill.quaternion.copy(left.quat);
+  barBack.position.copy(V(0, 0.026, 0.02).applyQuaternion(left.quat).add(left.pos));
+  barFill.position.copy(V(0, 0.028, 0.02 + 0.041 * (1 - full)).applyQuaternion(left.quat).add(left.pos));
+  barFill.scale.z = full;
 }
 
+// ===== MULTIPLAYER =====
+// One player creates the room and their game runs the enemies and loose objects.
+// Friends connect straight to them with a code, so there is no server to run.
+const ROOM_PREFIX = 'ironyard-arena-room-';
+const friends = new Map(); // everyone else in the room, by number
+const r3 = (n) => Math.round(n * 1000) / 1000;
+const pack = (v) => 'w' in v ? [r3(v.x), r3(v.y), r3(v.z), r3(v.w)] : [r3(v.x), r3(v.y), r3(v.z)];
+// Never trust numbers that come from another computer
+const numbers = (a, n) => Array.isArray(a) && a.length >= n && a.slice(0, n).every((x) => Number.isFinite(x) && Math.abs(x) < 1000) ? a : null;
+const vec = (a) => numbers(a, 3) && V(a[0], a[1], a[2]);
+const quatOf = (a) => numbers(a, 4) && Math.hypot(a[0], a[1], a[2], a[3]) > 0.1 ? new THREE.Quaternion(a[0], a[1], a[2], a[3]).normalize() : null;
+const cleanName = (n) => String(n ?? '').replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, 14);
+
+let myName = '';
+try { myName = cleanName(localStorage.getItem('ironyard-name')); } catch {}
+if (!myName) myName = 'Fighter' + Math.floor(100 + Math.random() * 900);
+
+function send(message) {
+  if (net.mode === 'client') sendTo(net.host, message);
+  else if (net.mode === 'host' && message.t === 'cast') tellAll({ ...message, by: 0 });
+}
+function sendTo(conn, message) { try { if (conn?.open) conn.send(message); } catch {} }
+function tellAll(message, except) { for (const [id, conn] of net.conns) if (id !== except) sendTo(conn, message); }
+
+function addFriend(id, name) {
+  const old = friends.get(id);
+  if (old) {
+    if (old.name === name) return old;
+    removeFriend(id);
+  }
+  const body = makeCharacter({ ...PLAYER_LOOK, shirt: FRIEND_SHIRTS[id % FRIEND_SHIRTS.length] }, true);
+  const f = { id, name, body, tag: makeNameTag(name, body.root), eye: V(0, 1.6, 1.5), goal: null, now: null, yaw: 0, health: 100, seen: performance.now() };
+  body.root.visible = false;
+  friends.set(id, f);
+  return f;
+}
+function removeFriend(id) {
+  const f = friends.get(id);
+  if (!f) return;
+  scene.remove(f.body.root);
+  f.tag.material.map.dispose();
+  friends.delete(id);
+  for (const o of objects) if (o.holder === id) { o.holder = null; o.heldBy = null; o.vel.set(0, 0, 0); }
+}
+
+// ----- What gets sent -----
+function myPose() {
+  const headQuat = camera.getWorldQuaternion(Q());
+  const hold = (h) => h.held || h.wasGripping ? 1 : 0;
+  return [...pack(eyePos), ...pack(headQuat), ...pack(myHands.left.pos), ...pack(myHands.left.quat), ...pack(myHands.right.pos), ...pack(myHands.right.quat), r3(myYaw), Math.round(myHealth), hold(myHands.left), hold(myHands.right)];
+}
+function readPose(f, a) {
+  if (!numbers(a, 25)) return;
+  const at = (i) => ({ pos: vec(a.slice(i, i + 3)), quat: quatOf(a.slice(i + 3, i + 7)) });
+  const goal = { head: at(0), left: at(7), right: at(14), yaw: a[21], fists: { left: a[23], right: a[24] } };
+  if (!goal.head.quat || !goal.left.quat || !goal.right.quat) return;
+  f.goal = goal;
+  f.health = clamp(a[22], 0, 100);
+  f.seen = performance.now();
+}
+function sendUpdate() {
+  if (net.mode === 'client') {
+    const o = [];
+    for (const side of SIDES) { const h = myHands[side].held; if (h) o.push([h.id, ...pack(h.pos), ...pack(h.mesh.quaternion)]); }
+    sendTo(net.host, { t: 'p', p: myPose(), o });
+  } else if (net.mode === 'host' && net.conns.size) {
+    const p = [[0, ...myPose()]];
+    for (const f of friends.values()) if (f.goal) {
+      const g = f.goal;
+      p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right]);
+    }
+    tellAll({
+      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave)],
+      o: objects.map((x) => [x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
+      e: fighters.map((f) => f.state === 'off' ? [0] : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, r3(f.fall.x), r3(f.fall.z)]),
+    });
+  }
+}
+const roster = () => ({ t: 'names', n: [[0, myName], ...[...friends.values()].map((f) => [f.id, f.name])] });
+
+// ----- What gets received -----
+function hostHears(id, m) {
+  const f = friends.get(id);
+  if (!f || !m || typeof m !== 'object') return;
+  f.seen = performance.now();
+  const o = Number.isInteger(m.id) ? objects[m.id] : null, e = Number.isInteger(m.e) ? fighters[m.e] : null;
+  if (m.t === 'p') {
+    readPose(f, m.p);
+    if (Array.isArray(m.o)) for (const x of m.o.slice(0, 2)) {
+      const held = numbers(x, 8) && objects[x[0]], q = held && quatOf(x.slice(4, 8));
+      if (q && held.holder === id) { held.net.pos.set(x[1], x[2], x[3]); held.net.quat.copy(q); }
+    }
+  } else if (m.t === 'take' && o && o.holder === null) {
+    o.holder = id; o.heldBy = { held: o };
+    o.net.pos.copy(o.pos); o.net.quat.copy(o.mesh.quaternion);
+  } else if (m.t === 'drop' && o && o.holder === id) {
+    const p = vec(m.p), q = quatOf(m.q), v = vec(m.v);
+    o.holder = null; o.heldBy = null;
+    if (p && q && v) {
+      o.pos.copy(p); o.mesh.quaternion.copy(q); o.vel.copy(v);
+      if (v.length() > 14) o.vel.multiplyScalar(14 / v.length());
+      o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
+    }
+  } else if (m.t === 'hit' && e) {
+    const d = vec(m.d);
+    if (d && numbers([m.w, m.s, m.m], 3)) { applyHit(e, d, clamp(m.w, 0, 3), !!m.h, clamp(m.s, -1, 1), clamp(m.m, 0, 60)); sound('thud', e.neck); }
+  } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
+  else if (m.t === 'wave') { gongSwing = 1; sound('gong', GONG); gongRung(); }
+  else if (m.t === 'reset') resetObjects();
+  else if (m.t === 'gust') { const p = vec(m.p), v = vec(m.v); if (p && v) blowObjects(p, v.normalize()); }
+  else if (m.t === 'cast') { hearCast(m); tellAll({ t: 'cast', k: m.k === 1 ? 1 : 0, p: m.p, v: m.v, by: id }, id); }
+}
+function hearCast(m) {
+  const p = vec(m.p), v = vec(m.v);
+  if (p && v && v.length() > 0.1) launch(m.k === 1 ? 1 : 0, p, v.normalize(), false);
+}
+function clientHears(m) {
+  if (!m || typeof m !== 'object') return;
+  net.heard = performance.now();
+  if (m.t === 'welcome' && Number.isInteger(m.id)) {
+    net.id = m.id;
+    goToStart();
+    setNet('client', 'You joined room ' + net.code + '. Press Play!');
+  } else if (m.t === 'no') { leaveRoom(m.why === 'version' ? 'Your game versions do not match. Both of you should refresh the page.' : 'That room is full.'); }
+  else if (net.id === 0) return;
+  else if (m.t === 'names' && Array.isArray(m.n)) {
+    const here = new Set();
+    for (const x of m.n.slice(0, MAX_PLAYERS)) if (Array.isArray(x) && Number.isInteger(x[0]) && x[0] !== net.id) { here.add(x[0]); addFriend(x[0], cleanName(x[1]) || 'Fighter'); }
+    for (const id of [...friends.keys()]) if (!here.has(id)) removeFriend(id);
+  } else if (m.t === 'cast') { if (m.by !== net.id) hearCast(m); }
+  else if (m.t === 's') {
+    if (Array.isArray(m.p)) for (const x of m.p) if (Array.isArray(x) && friends.has(x[0])) readPose(friends.get(x[0]), x.slice(1));
+    if (numbers(m.w, 3)) {
+      if (waveOn && !m.w[1]) sound('win');
+      [wave, waveOn, nextWave] = [m.w[0], !!m.w[1], m.w[2]];
+    }
+    if (Array.isArray(m.o)) m.o.forEach((x, i) => {
+      const o = objects[i], q = o && numbers(x, 8) && quatOf(x.slice(4, 8));
+      if (!q) return;
+      const holder = x[0] < 0 ? null : x[0];
+      if (o.heldBy) {
+        // Someone else got there first
+        if (holder !== net.id && o.holdTime > 1.2) { o.heldBy.held = null; o.heldBy = null; o.grace = 0; o.holder = holder; refreshButtons(); }
+      } else o.holder = holder === net.id ? null : holder;
+      o.net.pos.set(x[1], x[2], x[3]); o.net.quat.copy(q);
+    });
+    if (Array.isArray(m.e)) m.e.forEach((x, i) => {
+      const f = fighters[i];
+      if (!f || !numbers(x, 1)) return;
+      const state = STATES[x[0]] || 'off';
+      if (state === 'off') { if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
+      if (!numbers(x, 14)) return;
+      if (f.state === 'off') { f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
+      if (state !== f.state || Math.abs(f.t - x[1]) > 0.2) f.t = x[1];
+      if (x[10] > f.stagger + 0.3) f.body.blink = 0.35;
+      f.state = state;
+      f.swings = x[11];
+      f.fall.set(x[12], 0, x[13]);
+      f.goal = { x: x[2], z: x[3], yaw: x[4], lx: x[5], lz: x[6], hx: x[7], hz: x[8], twist: x[9], stagger: x[10] };
+    });
+  }
+}
+
+// ----- Creating and joining rooms -----
+function setNet(mode, message) {
+  net.mode = mode;
+  $('offline').hidden = mode !== 'solo';
+  $('online').hidden = mode === 'solo';
+  $('host').disabled = $('join').disabled = false;
+  $('status').textContent = message;
+}
+let peerCode = null;
+const loadPeer = () => peerCode ??= new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+  s.onload = ok;
+  s.onerror = () => { peerCode = null; no(new Error('Could not load multiplayer. Check your internet.')); };
+  document.head.append(s);
+});
+function busy(message) { $('host').disabled = $('join').disabled = true; $('status').textContent = message; }
+
+async function createRoom(tries = 0) {
+  saveName();
+  busy('Creating a room…');
+  try { await loadPeer(); } catch (e) { setNet('solo', e.message); return; }
+  const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const code = Array.from(crypto.getRandomValues(new Uint32Array(5)), (n) => letters[n % letters.length]).join('');
+  const peer = net.peer = new window.Peer(ROOM_PREFIX + code);
+  peer.on('open', () => {
+    if (net.peer !== peer || net.mode === 'host') return;
+    net.code = code; net.id = 0;
+    setNet('host', 'Room code: ' + code + '. Keep your game open while friends play.');
+  });
+  peer.on('connection', (conn) => {
+    let id = 0;
+    conn.on('data', (m) => {
+      if (id) { hostHears(id, m); return; }
+      if (m?.t !== 'hi') return;
+      const why = m.v !== GAME_VERSION ? 'version' : friends.size + 1 >= MAX_PLAYERS ? 'full' : null;
+      if (why) { sendTo(conn, { t: 'no', why }); setTimeout(() => conn.close(), 500); return; }
+      id = 1;
+      while (friends.has(id)) id++;
+      net.conns.set(id, conn);
+      addFriend(id, cleanName(m.name) || 'Fighter');
+      sendTo(conn, { t: 'welcome', id });
+      tellAll(roster());
+    });
+    conn.on('close', () => { if (id) friendLeft(id, conn); });
+    conn.on('error', () => { if (id) friendLeft(id, conn); });
+  });
+  peer.on('disconnected', () => { if (net.peer === peer && !peer.destroyed) setTimeout(() => { try { peer.reconnect(); } catch {} }, 2000); });
+  peer.on('error', (e) => {
+    if (net.peer !== peer || net.mode === 'host') return;
+    peer.destroy();
+    if (e.type === 'unavailable-id' && tries < 3) createRoom(tries + 1);
+    else setNet('solo', 'Could not create a room. Check your internet and try again.');
+  });
+}
+function friendLeft(id, conn) {
+  if (net.conns.get(id) !== conn) return;
+  net.conns.delete(id);
+  removeFriend(id);
+  tellAll(roster());
+}
+async function joinRoom(code) {
+  code = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 5) { $('status').textContent = 'Room codes are 5 letters and numbers.'; return; }
+  saveName();
+  busy('Joining room ' + code + '…');
+  try { await loadPeer(); } catch (e) { setNet('solo', e.message); return; }
+  const peer = net.peer = new window.Peer();
+  const failed = (why) => { if (net.peer === peer && net.mode === 'solo') leaveRoom(why); };
+  setTimeout(() => failed('Could not connect. Your friend needs to keep the game open, or one of your networks may be blocking it.'), 20000);
+  peer.on('open', () => {
+    const conn = net.host = peer.connect(ROOM_PREFIX + code, { reliable: true, serialization: 'json' });
+    conn.on('open', () => { net.code = code; net.heard = performance.now(); sendTo(conn, { t: 'hi', name: myName, v: GAME_VERSION }); });
+    conn.on('data', (m) => { if (net.host === conn) clientHears(m); });
+    conn.on('close', () => { if (net.host === conn) leaveRoom('The room closed.'); });
+  });
+  peer.on('error', (e) => failed(e.type === 'peer-unavailable' ? 'No room with that code. Check it and try again.' : 'Could not connect. Check your internet and try again.'));
+}
+function leaveRoom(message) {
+  const peer = net.peer, wasClient = net.mode === 'client';
+  for (const side of SIDES) letGo(myHands[side], V());
+  Object.assign(net, { peer: null, host: null, id: 0, code: '' });
+  net.conns.clear();
+  for (const id of [...friends.keys()]) removeFriend(id);
+  for (const o of objects) { o.holder = null; o.heldBy = null; }
+  setNet('solo', message || 'You left the room.');
+  if (wasClient) { stopWaves(); resetObjects(); }
+  refreshButtons();
+  try { peer?.destroy(); } catch {}
+}
+function updateNet(dt) {
+  if (net.mode === 'solo') return;
+  net.timer -= dt;
+  if (net.timer <= 0) { net.timer = 1 / 15; sendUpdate(); }
+  for (const f of friends.values()) {
+    if (!f.goal) continue;
+    const g = f.goal, k = 1 - Math.exp(-14 * dt);
+    if (!f.now || f.now.head.pos.distanceTo(g.head.pos) > 2) {
+      f.now = { head: null, left: null, right: null };
+      for (const p of ['head', 'left', 'right']) f.now[p] = { pos: V().copy(g[p].pos), quat: Q().copy(g[p].quat) };
+      f.yaw = g.yaw;
+    }
+    for (const p of ['head', 'left', 'right']) { f.now[p].pos.lerp(g[p].pos, k); f.now[p].quat.slerp(g[p].quat, k); }
+    f.yaw += Math.atan2(Math.sin(g.yaw - f.yaw), Math.cos(g.yaw - f.yaw)) * k;
+    f.eye.copy(f.now.head.pos);
+    f.body.root.visible = f.health > 0;
+    poseCharacter(f.body, { ...bodyFromHead(f.now.head.pos, f.now.head.quat, f.yaw), yaw: f.yaw, headQuat: f.now.head.quat, hands: f.now }, dt);
+    for (const side of SIDES) { const c = g.fists[side] ? 0.9 : 0.2; curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt); }
+    f.tag.position.copy(f.body.head.position).add(V(0, 0.3, 0));
+  }
+}
+function followObjects(dt) {
+  for (const o of objects) {
+    o.grace = Math.max(0, o.grace - dt);
+    if (!driven(o)) continue;
+    const k = 1 - Math.exp(-18 * dt);
+    o.pos.lerp(o.net.pos, k);
+    o.mesh.quaternion.slerp(o.net.quat, k);
+  }
+}
+// Keeps the connection alive, and notices when someone has gone
+setInterval(() => {
+  if (net.mode === 'solo') return;
+  const now = performance.now();
+  if (net.mode === 'host') {
+    tellAll({ t: 'ping' });
+    for (const [id, conn] of [...net.conns]) if (now - (friends.get(id)?.seen ?? 0) > 25000) { try { conn.close(); } catch {} friendLeft(id, conn); }
+  } else {
+    sendTo(net.host, { t: 'ping' });
+    if (now - net.heard > 25000) leaveRoom('Lost connection to the room.');
+  }
+}, 2000);
+
 function resetAll() {
+  if (net.mode === 'client') { send({ t: 'reset' }); return; }
   resetObjects();
-  person.pos.copy(person.start);
-  for (const v of [person.vel, person.lean, person.leanVel, person.headTip, person.headTipVel]) v.set(0, 0, 0);
-  person.stagger = person.twist = person.twistVel = 0;
+  const f = fighters[0];
+  f.pos.copy(PARTNER_SPOT);
+  for (const v of [f.vel, f.lean, f.leanVel, f.headTip, f.headTipVel]) v.set(0, 0, 0);
+  f.stagger = f.twist = f.twistVel = 0;
   refreshButtons();
 }
 
-// ===== COMPUTER AND PHONE CONTROLS (for testing without a headset) =====
-const $ = (id) => document.getElementById(id);
+// ===== COMPUTER AND PHONE CONTROLS (for playing without a headset) =====
 const refreshButtons = () => { $('grab').textContent = myHands.right.held ? 'Throw' : 'Grab'; };
+const typing = () => !$('menu').hidden;
+let castRest = 0;
 function screenGrab() {
-  if (renderer.xr.isPresenting) return;
+  if (renderer.xr.isPresenting || knockedOut > 0) return;
   const hand = myHands.right, look = camera.getWorldDirection(V());
-  if (hand.held) {
-    letGo(hand, V().copy(look).multiplyScalar(6.5).add(V(0, 1.6, 0)));
-  } else {
-    // Picks whatever is closest to the middle of the view, within reach
-    const eye = camera.getWorldPosition(V());
-    let best = null, bestScore = 0.8;
-    for (const o of objects) {
-      const to = V().subVectors(o.pos, eye), d = to.length();
-      const score = to.divideScalar(d).dot(look);
-      if (d < 2.4 && score > bestScore) { best = o; bestScore = score; }
-    }
-    if (best) {
-      best.pos.copy(palmOf(hand)).add(V(0, -0.02 - best.ext.y, 0));
-      take(hand, best);
-    }
+  if (hand.held) letGo(hand, V().copy(look).multiplyScalar(7.5).add(V(0, 1.4, 0)));
+  else {
+    const o = aimedObject(camera.getWorldPosition(V()), look, 3, 0.82);
+    if (o) take(hand, o);
   }
   refreshButtons();
 }
-function screenPunch() {
-  if (renderer.xr.isPresenting) return;
-  const hand = myHands.right.held || myHands.right.punch > 0 ? myHands.left : myHands.right;
-  if (hand.punch <= 0) hand.punch = 0.36;
+function screenAttack() {
+  if (renderer.xr.isPresenting || knockedOut > 0) return;
+  const right = myHands.right, hand = right.attack > 0 || (right.held && !right.held.weapon?.blade) ? myHands.left : right;
+  if (hand.attack <= 0) hand.attack = 1;
+}
+function screenCast() {
+  if (renderer.xr.isPresenting || knockedOut > 0 || castRest > 0) return;
+  castRest = 0.7;
+  const look = camera.getWorldDirection(V());
+  cast(myHands.left, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look);
 }
 let viewMode = 0; // 0: through your eyes, 1: from behind, 2: from the front
 const viewCamera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
@@ -861,19 +1988,52 @@ function placeViewCamera() {
     viewCamera.position.copy(eye).add(V(0, 0, -2.2).applyQuaternion(yawTurn(yaw)));
   }
 }
-$('grab').addEventListener('click', screenGrab);
-$('punch').addEventListener('click', screenPunch);
-$('view').addEventListener('click', () => { viewMode = (viewMode + 1) % 3; });
-$('reset').addEventListener('click', resetAll);
+function changeHeight(metres) {
+  setHeight(Math.round((height + metres) * 20) / 20);
+  const cm = Math.round(height * 100);
+  $('status').textContent = 'Height: ' + (cm ? (cm > 0 ? '+' : '−') + Math.abs(cm) + ' cm' : 'normal');
+}
+function saveName() {
+  myName = cleanName($('name').value) || myName;
+  $('name').value = myName;
+  try { localStorage.setItem('ironyard-name', myName); } catch {}
+  if (net.mode === 'host') tellAll(roster());
+}
+const closeMenu = () => { saveName(); $('menu').hidden = true; document.activeElement?.blur(); };
+$('name').value = myName;
+$('name').addEventListener('change', saveName);
+const on = (id, action) => $(id).addEventListener('click', action);
+on('open', () => { keys.clear(); $('name').disabled = net.mode === 'client'; $('menu').hidden = false; });
+on('play', closeMenu);
+on('host', () => createRoom());
+on('join', () => joinRoom($('code').value));
+on('leave', () => leaveRoom());
+on('invite', async () => {
+  const link = location.origin + location.pathname + '#' + net.code;
+  try { await navigator.clipboard.writeText(link); $('status').textContent = 'Link copied. Send it to your friends. Room code: ' + net.code; }
+  catch { $('status').textContent = 'Send this link: ' + link; }
+});
+on('wave', () => { closeMenu(); hitGong(); });
+on('spell', nextSpell);
+on('view', () => { viewMode = (viewMode + 1) % 3; closeMenu(); });
+on('reset', resetAll);
+on('shorter', () => changeHeight(-0.05));
+on('taller', () => changeHeight(0.05));
+on('grab', screenGrab);
+on('attack', screenAttack);
+on('cast', screenCast);
+if (/^#[A-Z0-9]{5}$/i.test(location.hash)) {
+  $('code').value = location.hash.slice(1).toUpperCase();
+  $('status').textContent = 'You have been invited! Pick a username, then press Join.';
+}
 
 const keys = new Set();
+const KEYS = { KeyE: screenGrab, KeyF: screenAttack, KeyQ: screenCast, KeyX: nextSpell, KeyG: hitGong, KeyR: resetAll, KeyT: () => toggleSlow(), KeyV: () => { viewMode = (viewMode + 1) % 3; }, Minus: () => changeHeight(-0.05), Equal: () => changeHeight(0.05) };
 addEventListener('keydown', (e) => {
+  if (typing()) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.repeat) return;
   keys.add(e.code);
-  if (e.code === 'KeyE') screenGrab();
-  if (e.code === 'KeyF') screenPunch();
-  if (e.code === 'KeyV') viewMode = (viewMode + 1) % 3;
-  if (e.code === 'KeyR') resetAll();
+  KEYS[e.code]?.();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -908,6 +2068,8 @@ canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 
 function updateScreen(dt) {
+  castRest -= dt;
+  if (typing()) { keys.clear(); return; }
   const down = (...codes) => codes.some((c) => keys.has(c)) ? 1 : 0;
   const x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
   const y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp');
@@ -916,9 +2078,7 @@ function updateScreen(dt) {
 
 // ===== ENTER VR BUTTON =====
 const vrButton = $('vr'), help = $('help');
-help.textContent = matchMedia('(pointer: coarse)').matches
-  ? 'Drag the left side to move, the right side to look'
-  : 'WASD to move, drag to look, E to grab or throw, F to punch, V to change view, R to reset';
+help.textContent = '';
 
 let session = null;
 async function setupVR() {
@@ -928,11 +2088,12 @@ async function setupVR() {
   vrButton.textContent = supported ? 'Enter VR' : 'Open on a headset for VR';
 }
 function startFresh() {
-  for (const side of SIDES) { letGo(myHands[side], V()); myHands[side].fresh = true; myHands[side].punch = 0; }
+  for (const side of SIDES) { letGo(myHands[side], V()); myHands[side].fresh = true; myHands[side].attack = myHands[side].charge = 0; }
   refreshButtons();
 }
 vrButton.addEventListener('click', async () => {
   if (session) { session.end(); return; }
+  startAudio();
   try {
     session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
@@ -944,6 +2105,7 @@ vrButton.addEventListener('click', async () => {
       setTimeout(fitScreen, 0);
     });
     startFresh();
+    $('menu').hidden = true;
     await renderer.xr.setSession(session);
     vrButton.textContent = 'Exit VR';
   } catch (err) {
@@ -967,13 +2129,48 @@ addEventListener('resize', fitScreen);
 fitScreen();
 
 // ===== GAME LOOP: runs every frame =====
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+let boardRest = 0;
+function updateText(dt) {
+  boardRest -= dt;
+  if (boardRest > 0) return;
+  boardRest = 0.4;
+  const left = fighters.filter((f) => f.id && f.state !== 'off' && f.state !== 'down').length;
+  const news = knockedOut > 0 ? 'Knocked out! Back in a moment…'
+    : waveOn ? 'Wave ' + wave + ': ' + left + (left === 1 ? ' enemy' : ' enemies') + ' left'
+    : nextWave > 0 ? 'Wave ' + wave + ' cleared! Next one in ' + Math.ceil(nextWave) : 'Hit the gong to start a wave';
+  const names = [myName, ...[...friends.values()].map((f) => f.name)].join(', ');
+  drawBoard(['Ironyard Arena', news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab, or pull what you point at', 'Trigger with an empty hand: charge a spell', 'B: change spell   A: reset items', 'Y / X: taller / shorter   Right stick click: slow']);
+  help.textContent = news + (net.mode === 'solo' ? '' : ' · Room ' + net.code);
+  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, Q cast, X spell, G gong';
+}
 function update(dt) {
   if (renderer.xr.isPresenting) updateVR(dt);
   else updateScreen(dt);
   updatePlayer(dt);
-  for (let i = 0; i < 2; i++) { stepObjects(dt / 2); objectsHitPerson(dt / 2); }
-  updatePerson(dt);
+  // Slow motion slows the world, but not you
+  slowTime = net.mode === 'solo' ? Math.max(0, slowTime - dt) : 0;
+  const world = slowTime > 0 ? dt * 0.3 : dt;
+  followObjects(dt);
+  for (let i = 0; i < 2; i++) {
+    stepObjects(world / 2);
+    if (net.mode !== 'client') objectsHitFighters(world / 2);
+  }
+  for (const f of fighters) updateFighter(f, world);
+  if (net.mode !== 'client') updateWaves(world);
+  checkEnemyBlades();
+  updateFireballs(world);
+  updateSparks(world);
+  updateHealth(dt);
+  updateNet(dt);
   updateShadows();
+  updateText(dt);
+
+  gongRest -= dt;
+  gongSwing = Math.max(0, gongSwing - dt * 0.4);
+  gong.rotation.x = Math.sin(gongSwing * 40) * gongSwing * 0.18;
+  const flicker = performance.now() * 0.009;
+  flames.forEach((f, i) => f.scale.set(1, 1.6 + Math.sin(flicker + i * 2) * 0.25, 1));
 
   // Add your own game code here
 }
