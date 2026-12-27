@@ -3,25 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>VR Base Template</title>
+<title>VR Playground</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc4dd; font-family: system-ui, sans-serif; }
   canvas { display: block; touch-action: none; }
-  #help {
-    position: fixed; top: 12px; left: 12px; right: 12px; text-align: center;
-    color: #14303f; font-size: 15px; line-height: 1.4; pointer-events: none;
-  }
-  #vr {
-    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
-    padding: 14px 28px; border: 0; border-radius: 10px;
-    background: #14303f; color: #fff; font: 600 17px system-ui, sans-serif; cursor: pointer;
-  }
+  #help { position: fixed; top: 12px; left: 12px; right: 12px; text-align: center; color: #14303f; font-size: 15px; line-height: 1.4; pointer-events: none; }
+  #bar { position: fixed; bottom: 20px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; pointer-events: none; }
+  button { pointer-events: auto; padding: 13px 18px; border: 0; border-radius: 10px; background: #fff; color: #14303f; font: 600 16px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  #vr { background: #14303f; color: #fff; }
   #vr:disabled { opacity: .6; cursor: default; }
 </style>
 </head>
 <body>
-<div id="help">Loading…</div>
-<button id="vr" disabled>Checking for VR…</button>
+<div id="help">Loading… (needs internet)</div>
+<div id="bar">
+  <button id="grab">Grab</button>
+  <button id="punch">Punch</button>
+  <button id="view">View</button>
+  <button id="reset">Reset</button>
+  <button id="vr" disabled>Checking for VR…</button>
+</div>
 
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -31,17 +32,33 @@
 import * as THREE from 'three';
 
 // ===== SETTINGS: easy things to change =====
-const MOVE_SPEED = 2.5;     // metres per second
-const SNAP_TURN  = 30;      // degrees per flick of the right stick
-const EYE_HEIGHT = 1.6;     // metres, only used outside VR
-const DEADZONE   = 0.15;    // ignores tiny stick drift
-const HAND_COLOR = { left: 0x2f80ed, right: 0xeb5757 };
+const MOVE_SPEED  = 2.5;   // metres per second
+const SNAP_TURN   = 30;    // degrees per flick of the right stick
+const EYE_HEIGHT  = 1.6;   // metres, only used outside VR
+const DEADZONE    = 0.15;  // ignores tiny stick drift
+const HAND_ROLL   = 75;    // degrees the hands tilt inwards. 0 = palms down, 90 = thumbs up
+const GRAVITY     = 9.8;
+const GRAB_REACH  = 0.14;  // how close your palm must be to an object, in metres
+const PUNCH_SPEED = 1.2;   // how fast a hand must move to count as a punch
+const STUMBLE     = 1.0;   // 2 = stumbles twice as far
+const PLAYER_LOOK = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f80ed, trousers: 0x2d3a4a, shoes: 0xf2f2f2 };
+const PERSON_LOOK = { skin: 0xe8b48c, hair: 0x7a4322, shirt: 0xe2783c, trousers: 0x4d5b48, shoes: 0x33302e };
 
 // ===== SCENE =====
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const SIDES = ['left', 'right'];
+const sign = { left: -1, right: 1 };
+const clamp = THREE.MathUtils.clamp;
+const rad = THREE.MathUtils.degToRad;
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fc4dd);
 scene.fog = new THREE.Fog(0x9fc4dd, 15, 50);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.5));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.8));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(3, 6, 4);
+scene.add(sun);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -50,67 +67,632 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 document.body.prepend(renderer.domElement);
 
-// Floor grid, so you can tell that you are moving
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(200, 200),
-  new THREE.MeshLambertMaterial({ color: 0xdfe7ea })
-);
+const paint = (color) => new THREE.MeshLambertMaterial({ color });
+function part(geometry, material, parent = scene) {
+  const mesh = new THREE.Mesh(geometry, material);
+  parent.add(mesh);
+  return mesh;
+}
+const floor = part(new THREE.PlaneGeometry(200, 200), paint(0xdfe7ea));
 floor.rotation.x = -Math.PI / 2;
 floor.position.y = -0.01;
-scene.add(floor, new THREE.GridHelper(200, 200, 0x55707e, 0xa9bac2));
+scene.add(new THREE.GridHelper(200, 200, 0x55707e, 0xa9bac2));
+
+// Soft dark circle under things, so you can judge where they are
+function makeShadow(size) {
+  const s = part(new THREE.CircleGeometry(size, 20), new THREE.MeshBasicMaterial({ color: 0x14303f, transparent: true, opacity: 0.22, depthWrite: false }));
+  s.rotation.x = -Math.PI / 2;
+  return s;
+}
+
+// ===== TABLES: solid things that do not move =====
+const tables = [];
+function addTable(x, z, width, depth, height, color) {
+  const top = part(new THREE.BoxGeometry(width, 0.06, depth), paint(color));
+  top.position.set(x, height - 0.03, z);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = part(new THREE.BoxGeometry(0.06, height - 0.06, 0.06), paint(color));
+    leg.position.set(x + sx * (width / 2 - 0.06), (height - 0.06) / 2, z + sz * (depth / 2 - 0.06));
+  }
+  tables.push({ x, z, hx: width / 2, hz: depth / 2, height });
+}
+addTable(-1.5, -0.9, 0.8, 1.3, 0.85, 0x9a6b43);
+addTable(1.5, -0.9, 0.8, 1.3, 0.85, 0x9a6b43);
+
+// Pushes a circle (someone's body) out of the tables
+function keepOutOfTables(p, r) {
+  for (const t of tables) {
+    const dx = p.x - t.x, dz = p.z - t.z;
+    const ox = t.hx + r - Math.abs(dx), oz = t.hz + r - Math.abs(dz);
+    if (ox <= 0 || oz <= 0) continue;
+    if (ox < oz) p.x += ox * (dx < 0 ? -1 : 1);
+    else p.z += oz * (dz < 0 ? -1 : 1);
+  }
+}
+
+// ===== OBJECTS YOU CAN GRAB =====
+const objects = [];
+// half = half the width, height and depth
+function addObject(mesh, half, x, y, z, { bounce = 0.25, round = false, curl = 0.6 } = {}) {
+  scene.add(mesh);
+  const o = { mesh, half: V(...half), ext: V(...half), pos: mesh.position, vel: V(), spin: V(), start: V(x, y, z), bounce, round, curl, heldBy: null, grounded: false, shadow: makeShadow(Math.max(half[0], half[2]) * 1.15) };
+  o.pos.copy(o.start);
+  objects.push(o);
+  return o;
+}
+const solid = (geometry, color) => new THREE.Mesh(geometry, paint(color));
+function addBox(x, y, z, w, h, d, color) {
+  return addObject(solid(new THREE.BoxGeometry(w, h, d), color), [w / 2, h / 2, d / 2], x, y, z, { curl: 0.45 });
+}
+function addBall(x, y, z, r, color, bounce) {
+  return addObject(solid(new THREE.SphereGeometry(r, 20, 14), color), [r, r, r], x, y, z, { bounce, round: true, curl: 0.5 });
+}
+function addMug(x, y, z, color) {
+  const g = new THREE.Group();
+  part(new THREE.CylinderGeometry(0.042, 0.038, 0.1, 18), paint(color), g);
+  const inside = part(new THREE.CylinderGeometry(0.035, 0.035, 0.004, 18), paint(0x3a2418), g);
+  inside.position.y = 0.05;
+  const handle = part(new THREE.TorusGeometry(0.026, 0.007, 8, 16), paint(color), g);
+  handle.position.x = 0.046;
+  return addObject(g, [0.045, 0.05, 0.045], x, y, z, { curl: 0.6 });
+}
+function addBat(x, y, z) {
+  const g = new THREE.Group();
+  part(new THREE.CylinderGeometry(0.032, 0.016, 0.6, 14), paint(0xc99a5b), g);
+  const grip = part(new THREE.CylinderGeometry(0.02, 0.02, 0.17, 14), paint(0x2b211d), g);
+  grip.position.y = -0.22;
+  const o = addObject(g, [0.032, 0.3, 0.032], x, y, z, { curl: 0.85 });
+  o.startTilt = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2);
+  return o;
+}
+// Left table
+addBox(-1.35, 0.92, -0.55, 0.13, 0.13, 0.13, 0xeb5757);
+addBox(-1.35, 0.92, -0.75, 0.13, 0.13, 0.13, 0xf2c94c);
+addBox(-1.35, 0.92, -0.95, 0.13, 0.13, 0.13, 0x27ae60);
+addMug(-1.35, 0.91, -1.2, 0xffffff);
+addMug(-1.6, 0.91, -1.3, 0x56ccf2);
+// Right table
+addBall(1.35, 0.91, -0.55, 0.055, 0xf2994a, 0.7);
+addBall(1.35, 0.91, -0.75, 0.055, 0x9b51e0, 0.7);
+addBat(1.4, 0.89, -1.15);
+// On the floor
+addBall(0.9, 0.13, -2.4, 0.13, 0xeb5757, 0.75);
+addBox(-0.9, 0.15, -2.5, 0.3, 0.3, 0.3, 0xb98a58);
+
+function resetObjects() {
+  for (const o of objects) {
+    if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
+    o.pos.copy(o.start);
+    o.vel.set(0, 0, 0);
+    o.spin.set(0, 0, 0);
+    if (o.startTilt) o.mesh.quaternion.copy(o.startTilt);
+    else o.mesh.quaternion.identity();
+  }
+}
+resetObjects();
+
+const ax = [V(), V(), V()];
+const qTmp = new THREE.Quaternion(), qTmp2 = new THREE.Quaternion();
+function localAxes(o) {
+  ax[0].set(1, 0, 0).applyQuaternion(o.mesh.quaternion);
+  ax[1].set(0, 1, 0).applyQuaternion(o.mesh.quaternion);
+  ax[2].set(0, 0, 1).applyQuaternion(o.mesh.quaternion);
+}
+// Works out how much room the object takes up now that it has turned
+function measure(o) {
+  if (o.round) return;
+  localAxes(o);
+  const h = o.half;
+  for (const k of ['x', 'y', 'z']) o.ext[k] = Math.abs(ax[0][k]) * h.x + Math.abs(ax[1][k]) * h.y + Math.abs(ax[2][k]) * h.z;
+}
+function land(o, dt) {
+  o.grounded = true;
+  if (o.vel.y < 0) o.vel.y = o.vel.y < -0.6 ? -o.vel.y * o.bounce : 0;
+  const slow = Math.exp(-(o.round ? 0.7 : 7) * dt);
+  o.vel.x *= slow; o.vel.z *= slow;
+  if (o.round) {
+    const r = o.half.x;
+    o.spin.set(o.vel.z / r, 0, -o.vel.x / r);
+    return;
+  }
+  // Tip over onto the nearest flat side
+  o.spin.multiplyScalar(Math.exp(-9 * dt));
+  localAxes(o);
+  let best = ax[0];
+  for (const a of ax) if (Math.abs(a.y) > Math.abs(best.y)) best = a;
+  qTmp.setFromUnitVectors(best, best.y < 0 ? V(0, -1, 0) : UP);
+  qTmp2.identity().slerp(qTmp, 1 - Math.exp(-14 * dt));
+  o.mesh.quaternion.premultiply(qTmp2).normalize();
+}
+function stepObjects(dt) {
+  for (const o of objects) {
+    if (o.heldBy) { measure(o); continue; }
+    o.vel.y -= GRAVITY * dt;
+    const oldBottom = o.pos.y - o.ext.y;
+    o.pos.addScaledVector(o.vel, dt);
+    const turn = o.spin.length();
+    if (turn > 0.01) o.mesh.quaternion.premultiply(qTmp.setFromAxisAngle(V().copy(o.spin).divideScalar(turn), turn * dt)).normalize();
+    measure(o);
+    o.grounded = false;
+    if (o.pos.y < o.ext.y) { o.pos.y = o.ext.y; land(o, dt); }
+    for (const t of tables) {
+      const dx = o.pos.x - t.x, dz = o.pos.z - t.z;
+      const px = t.hx + o.ext.x - Math.abs(dx), pz = t.hz + o.ext.z - Math.abs(dz), py = t.height - (o.pos.y - o.ext.y);
+      if (px <= 0 || pz <= 0 || py <= 0) continue;
+      const overTop = Math.abs(dx) < t.hx && Math.abs(dz) < t.hz;
+      if (overTop && (oldBottom > t.height - 0.08 || py < 0.05)) { o.pos.y = t.height + o.ext.y; land(o, dt); }
+      else if (px < pz) { o.pos.x += px * (dx < 0 ? -1 : 1); o.vel.x *= -0.3; }
+      else { o.pos.z += pz * (dz < 0 ? -1 : 1); o.vel.z *= -0.3; }
+    }
+    if (o.pos.length() > 20) { o.pos.copy(o.start); o.vel.set(0, 0, 0); }
+  }
+  // Objects bumping into, and stacking on, each other
+  for (let i = 0; i < objects.length; i++) for (let j = i + 1; j < objects.length; j++) {
+    const a = objects[i], b = objects[j];
+    if (a.heldBy && b.heldBy) continue;
+    const dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y, dz = b.pos.z - a.pos.z;
+    const px = a.ext.x + b.ext.x - Math.abs(dx), py = a.ext.y + b.ext.y - Math.abs(dy), pz = a.ext.z + b.ext.z - Math.abs(dz);
+    if (px <= 0 || py <= 0 || pz <= 0) continue;
+    if (py <= px && py <= pz) {
+      const upper = dy > 0 ? b : a, lower = dy > 0 ? a : b;
+      if (upper.heldBy) { if (!lower.grounded) lower.pos.y -= py; }
+      else { upper.pos.y += py; land(upper, dt); }
+      continue;
+    }
+    const k = px < pz ? 'x' : 'z', depth = Math.min(px, pz), s = (k === 'x' ? dx : dz) < 0 ? -1 : 1;
+    const shareA = a.heldBy ? 0 : b.heldBy ? 1 : 0.5;
+    a.pos[k] -= depth * s * shareA;
+    b.pos[k] += depth * s * (1 - shareA);
+    if (a.heldBy) b.vel[k] = Math.max(b.vel[k] * s, a.vel[k] * s) * s;
+    else if (b.heldBy) a.vel[k] = Math.min(a.vel[k] * s, b.vel[k] * s) * s;
+    else if ((a.vel[k] - b.vel[k]) * s > 0) { const v = a.vel[k]; a.vel[k] = b.vel[k] * 0.7; b.vel[k] = v * 0.7; }
+  }
+}
+function updateShadows() {
+  for (const o of objects) {
+    let y = 0;
+    for (const t of tables) if (Math.abs(o.pos.x - t.x) < t.hx && Math.abs(o.pos.z - t.z) < t.hz && o.pos.y > t.height) y = t.height;
+    o.shadow.position.set(o.pos.x, y + 0.004, o.pos.z);
+  }
+}
+
+// ===== CHARACTER MODEL: used for you and the other person =====
+const UPPER_ARM = 0.28, FOREARM = 0.26, THIGH = 0.45, SHIN = 0.43, ANKLE = 0.08;
+const capsule = (r, length) => new THREE.CapsuleGeometry(r, length, 5, 12);
+
+// One hand: palm down, fingers pointing along -Z. Every finger has three joints.
+function makeHand(side, skin) {
+  const s = sign[side], hand = new THREE.Group(), fingers = [];
+  const palm = part(new THREE.SphereGeometry(0.05, 16, 12), skin, hand);
+  palm.scale.set(0.86, 0.36, 1);
+  const knuckles = part(capsule(0.0125, 0.058), skin, hand);
+  knuckles.rotation.z = Math.PI / 2;
+  knuckles.position.z = -0.036;
+  function finger(x, y, z, r, lengths, spread) {
+    const joints = [];
+    const base = new THREE.Group();
+    base.position.set(x, y, z);
+    base.rotation.y = spread;
+    hand.add(base);
+    let parent = base;
+    lengths.forEach((len, i) => {
+      const joint = new THREE.Group();
+      if (i) joint.position.z = -lengths[i - 1];
+      parent.add(joint);
+      const bone = part(capsule(r * (1 - i * 0.1), len), skin, joint);
+      bone.rotation.x = Math.PI / 2;
+      bone.position.z = -len / 2;
+      joints.push(joint);
+      parent = joint;
+    });
+    fingers.push({ joints, curl: 0 });
+    return base;
+  }
+  // thumb, index, middle, ring, little
+  const thumb = finger(-s * 0.034, -0.004, 0.012, 0.0115, [0.032, 0.027, 0.02], s * 0.85);
+  thumb.rotation.z = s * 0.5;
+  finger(-s * 0.03, 0, -0.042, 0.0098, [0.036, 0.023, 0.017], s * 0.09);
+  finger(-s * 0.01, 0.002, -0.046, 0.0102, [0.04, 0.026, 0.018], s * 0.02);
+  finger(s * 0.011, 0.001, -0.043, 0.0098, [0.036, 0.024, 0.017], -s * 0.05);
+  finger(s * 0.03, -0.002, -0.037, 0.0085, [0.028, 0.018, 0.015], -s * 0.14);
+  hand.userData.fingers = fingers;
+  return hand;
+}
+// curls = [thumb, index, middle, ring, little], 0 is straight and 1 is a fist
+function curlFingers(hand, curls, dt) {
+  hand.userData.fingers.forEach((f, i) => {
+    f.curl += (curls[i] - f.curl) * (1 - Math.exp(-22 * dt));
+    const bend = i ? [1.45, 1.6, 1.0] : [0.35, 0.6, 0.8];
+    f.joints.forEach((j, n) => { j.rotation.x = -f.curl * bend[n]; });
+    if (!i) f.joints[0].rotation.y = -f.curl * 0.75 * hand.userData.side;
+  });
+}
+
+function makeCharacter(look) {
+  const skin = paint(look.skin), hair = paint(look.hair), shirt = paint(look.shirt), trousers = paint(look.trousers), shoes = paint(look.shoes);
+  const dark = paint(0x221a18), white = paint(0xffffff);
+  const c = { arms: {}, legs: {}, feet: {}, blink: 0, vel: V(), lastHip: null };
+
+  c.chest = part(capsule(0.135, 0.24), shirt);
+  c.belly = part(capsule(0.12, 0.16), shirt);
+  c.pelvis = part(new THREE.SphereGeometry(0.135, 18, 12), trousers);
+  c.neck = part(capsule(0.05, 0.08), skin);
+
+  // Head, centred between the ears, face pointing along -Z
+  const head = c.head = new THREE.Group();
+  scene.add(head);
+  part(new THREE.SphereGeometry(0.105, 24, 18), skin, head).scale.set(0.9, 1.18, 1);
+  const cap = part(new THREE.SphereGeometry(0.12, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, head);
+  cap.scale.set(0.93, 1.15, 1.02);
+  cap.position.set(0, 0.012, 0.006);
+  cap.rotation.x = 0.42;
+  part(new THREE.SphereGeometry(0.016, 10, 8), skin, head).position.set(0, -0.012, -0.106);
+  c.eyes = [];
+  for (const s of [-1, 1]) {
+    part(new THREE.SphereGeometry(0.02, 10, 8), skin, head).position.set(s * 0.094, -0.005, 0.005);
+    const eye = new THREE.Group();
+    eye.position.set(s * 0.036, 0.018, -0.09);
+    head.add(eye);
+    part(new THREE.SphereGeometry(0.0145, 12, 10), white, eye);
+    part(new THREE.SphereGeometry(0.0075, 10, 8), dark, eye).position.z = -0.0095;
+    c.eyes.push(eye);
+    const brow = part(capsule(0.0035, 0.022), hair, head);
+    brow.rotation.z = Math.PI / 2;
+    brow.position.set(s * 0.036, 0.045, -0.097);
+  }
+  c.mouth = part(new THREE.SphereGeometry(0.012, 12, 8), paint(0x8a3b35), head);
+  c.mouth.position.set(0, -0.056, -0.09);
+
+  for (const side of SIDES) {
+    const hand = makeHand(side, skin);
+    hand.userData.side = sign[side];
+    scene.add(hand);
+    c.arms[side] = {
+      hand,
+      shoulder: part(new THREE.SphereGeometry(0.062, 14, 10), shirt),
+      upper: part(capsule(0.047, UPPER_ARM), shirt),
+      elbow: part(new THREE.SphereGeometry(0.045, 12, 8), shirt),
+      lower: part(capsule(0.034, FOREARM), skin),
+    };
+    const shoe = new THREE.Group();
+    scene.add(shoe);
+    const sole = part(capsule(0.045, 0.15), shoes, shoe);
+    sole.rotation.x = Math.PI / 2;
+    sole.scale.z = 0.8;
+    sole.position.set(0, -0.04, -0.055);
+    c.legs[side] = { upper: part(capsule(0.072, THIGH), trousers), knee: part(new THREE.SphereGeometry(0.062, 12, 8), trousers), lower: part(capsule(0.052, SHIN), trousers), shoe };
+    c.feet[side] = { pos: V(), from: V(), t: 1, yaw: 0, ready: false };
+  }
+  c.shadow = makeShadow(0.3);
+  return c;
+}
+
+const d1 = V(), d2 = V(), d3 = V();
+function placeLimb(mesh, a, b, length) {
+  d1.subVectors(b, a);
+  const len = d1.length() || 0.001;
+  mesh.position.copy(a).addScaledVector(d1, 0.5);
+  mesh.quaternion.setFromUnitVectors(UP, d1.divideScalar(len));
+  mesh.scale.y = len / length;
+}
+// Finds where an elbow or knee goes. pole is the direction it should bend towards.
+function findJoint(a, b, l1, l2, pole) {
+  d2.subVectors(b, a);
+  const d = Math.max(d2.length(), 0.05);
+  d2.divideScalar(d);
+  const stretch = Math.max(1, d / (l1 + l2));
+  l1 *= stretch; l2 *= stretch;
+  const along = clamp((l1 * l1 - l2 * l2 + d * d) / (2 * d), -l1, l1);
+  const out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  d3.copy(pole).addScaledVector(d2, -pole.dot(d2)).normalize();
+  return V().copy(a).addScaledVector(d2, along).addScaledVector(d3, out);
+}
+const yawTurn = (yaw) => new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+
+// Feet stay planted, then step to catch up when the body moves away from them
+function updateFeet(c, hip, yaw, dt) {
+  const q = yawTurn(yaw);
+  if (!c.lastHip) c.lastHip = V().copy(hip);
+  const v = V().subVectors(hip, c.lastHip).divideScalar(Math.max(dt, 0.001));
+  v.y = 0;
+  c.lastHip.copy(hip);
+  if (v.length() > 8) v.set(0, 0, 0);
+  c.vel.lerp(v, 1 - Math.exp(-15 * dt));
+  const goals = {}, errors = {};
+  for (const side of SIDES) {
+    const f = c.feet[side];
+    const g = goals[side] = V(sign[side] * 0.1, 0, 0).applyQuaternion(q);
+    g.x += hip.x; g.z += hip.z;
+    g.addScaledVector(c.vel, 0.16);
+    errors[side] = Math.hypot(g.x - f.pos.x, g.z - f.pos.z) + Math.abs(Math.sin((yaw - f.yaw) / 2)) * 0.35;
+    if (!f.ready || errors[side] > 1.2) { f.pos.copy(g); f.yaw = yaw; f.t = 1; f.ready = true; errors[side] = 0; }
+  }
+  const first = errors.left > errors.right ? 'left' : 'right', other = first === 'left' ? 'right' : 'left';
+  if (errors[first] > 0.13 && c.feet[first].t >= 1 && (c.feet[other].t >= 1 || c.feet[other].t > 0.75)) {
+    c.feet[first].t = 0;
+    c.feet[first].from.copy(c.feet[first].pos);
+  }
+  for (const side of SIDES) {
+    const f = c.feet[side];
+    if (f.t >= 1) continue;
+    f.t = Math.min(1, f.t + dt / 0.22);
+    const e = f.t * f.t * (3 - 2 * f.t);
+    f.pos.lerpVectors(f.from, goals[side], e);
+    f.pos.y = Math.sin(f.t * Math.PI) * 0.09;
+    f.yaw += Math.atan2(Math.sin(yaw - f.yaw), Math.cos(yaw - f.yaw)) * e;
+  }
+}
+
+// Puts every body part in place. hands = { left: {pos, quat}, right: {pos, quat} }
+function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands }, dt) {
+  const turn = yawTurn(yaw);
+  updateFeet(c, hip, yaw, dt);
+  const spine = V().subVectors(neck, hip), spineLen = spine.length();
+  const torso = new THREE.Quaternion().setFromUnitVectors(UP, spine.divideScalar(spineLen)).multiply(turn);
+  const along = (t) => V().lerpVectors(hip, neck, t);
+  c.chest.position.copy(along(0.64)); c.chest.quaternion.copy(torso);
+  c.chest.scale.set(1.28, spineLen / 0.56, 0.86);
+  c.belly.position.copy(along(0.3)); c.belly.quaternion.copy(torso);
+  c.belly.scale.set(1.2, spineLen / 0.56, 0.85);
+  c.pelvis.position.copy(along(0.04)); c.pelvis.quaternion.copy(torso);
+  c.pelvis.scale.set(1.18, 0.9, 0.9);
+  placeLimb(c.neck, along(0.96), headPos, 0.18);
+  c.head.position.copy(headPos); c.head.quaternion.copy(headQuat);
+
+  for (const side of SIDES) {
+    const s = sign[side], arm = c.arms[side], leg = c.legs[side], foot = c.feet[side], target = hands[side];
+    const shoulder = V(s * 0.172, -0.07, 0).applyQuaternion(torso).add(neck);
+    const wrist = V(0, 0, 0.045).applyQuaternion(target.quat).add(target.pos);
+    const elbow = findJoint(shoulder, wrist, UPPER_ARM, FOREARM, V(s * 0.55, -1, 0.45).applyQuaternion(turn));
+    arm.shoulder.position.copy(shoulder);
+    arm.elbow.position.copy(elbow);
+    placeLimb(arm.upper, shoulder, elbow, UPPER_ARM);
+    placeLimb(arm.lower, elbow, wrist, FOREARM);
+    arm.hand.position.copy(target.pos);
+    arm.hand.quaternion.copy(target.quat);
+
+    const hipJoint = V(s * 0.085, -0.02, 0).applyQuaternion(torso).add(hip);
+    const ankle = V(foot.pos.x, foot.pos.y + ANKLE, foot.pos.z);
+    const knee = findJoint(hipJoint, ankle, THIGH, SHIN, V(s * 0.12, 0, -1).applyQuaternion(turn));
+    leg.knee.position.copy(knee);
+    placeLimb(leg.upper, hipJoint, knee, THIGH);
+    placeLimb(leg.lower, knee, ankle, SHIN);
+    leg.shoe.position.copy(ankle);
+    leg.shoe.quaternion.copy(yawTurn(foot.yaw));
+  }
+  c.shadow.position.set(hip.x, 0.004, hip.z);
+}
 
 // ===== PLAYER =====
-// "player" is the whole person. Move it to move the player.
-// The camera is the head, and the headset controls it in VR.
+// "player" is the whole play area. Move it to move the player.
+// The camera is your eyes, and the headset controls it in VR.
 const player = new THREE.Group();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
 camera.rotation.order = 'YXZ';
 camera.position.y = EYE_HEIGHT;
+player.position.z = 0.4;
 player.add(camera);
 scene.add(player);
+const me = makeCharacter(PLAYER_LOOK);
+let myYaw = 0;
 
-function makeHand(side) {
-  const hand = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: HAND_COLOR[side] });
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 0.09), mat);
-  const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.025, 0.07), mat);
-  fingers.position.z = -0.078;
-  const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.06), mat);
-  thumb.position.set(side === 'left' ? 0.045 : -0.045, 0.005, -0.03);
-  hand.add(palm, fingers, thumb);
-  hand.userData.fingers = fingers;
-  return hand;
-}
-
-// hands.left and hands.right hold each controller's model and buttons
-const hands = { left: null, right: null };
+// Each hand remembers where it is, what it holds and how fast it moves
+const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: new THREE.Quaternion(), last: V(0, 1, 0), vel: V(), held: null, gripOffset: V(), gripTurn: new THREE.Quaternion(), wasGripping: false, cooldown: 0, punch: 0, source: null, controller: null, fresh: true });
+const myHands = { left: newHand('left'), right: newHand('right') };
 
 for (let i = 0; i < 2; i++) {
-  const grip = renderer.xr.getController(i); // points where the player points
-  player.add(grip);
-  grip.addEventListener('connected', (e) => {
+  const controller = renderer.xr.getController(i);
+  player.add(controller);
+  controller.addEventListener('connected', (e) => {
     const side = e.data.handedness;
-    if (side !== 'left' && side !== 'right') return;
-    const model = makeHand(side);
-    model.position.z = 0.06;
-    grip.add(model);
-    grip.userData.side = side;
-    hands[side] = { grip, model, source: e.data };
+    if (!myHands[side]) return;
+    controller.userData.side = side;
+    Object.assign(myHands[side], { source: e.data, controller, fresh: true });
   });
-  grip.addEventListener('disconnected', () => {
-    const side = grip.userData.side;
-    if (!side) return;
-    grip.remove(hands[side].model);
-    hands[side] = null;
-    grip.userData.side = null;
+  controller.addEventListener('disconnected', () => {
+    const hand = myHands[controller.userData.side];
+    if (hand && hand.controller === controller) {
+      letGo(hand);
+      Object.assign(hand, { source: null, controller: null, fresh: true, wasGripping: false });
+    }
+    controller.userData.side = null;
   });
+}
+
+function buzz(hand, strength, ms) {
+  try { hand.source?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch {}
+}
+
+// ----- Grabbing and throwing -----
+const palmOf = (hand) => V(0, -0.035, -0.02).applyQuaternion(hand.quat).add(hand.pos);
+
+function distanceTo(o, point) {
+  const p = V().subVectors(point, o.pos);
+  if (o.round) return Math.max(0, p.length() - o.half.x);
+  p.applyQuaternion(qTmp.copy(o.mesh.quaternion).invert());
+  return Math.hypot(Math.max(0, Math.abs(p.x) - o.half.x), Math.max(0, Math.abs(p.y) - o.half.y), Math.max(0, Math.abs(p.z) - o.half.z));
+}
+function take(hand, o) {
+  if (o.heldBy) o.heldBy.held = null;
+  hand.held = o;
+  o.heldBy = hand;
+  const inverse = new THREE.Quaternion().copy(hand.quat).invert();
+  const palm = palmOf(hand), gap = distanceTo(o, palm);
+  hand.gripOffset.subVectors(o.pos, hand.pos);
+  // Close any gap so the object sits in the palm
+  const toPalm = V().subVectors(palm, o.pos);
+  if (gap > 0.005) hand.gripOffset.addScaledVector(toPalm.normalize(), gap);
+  hand.gripOffset.applyQuaternion(inverse);
+  hand.gripTurn.copy(inverse).multiply(o.mesh.quaternion);
+  buzz(hand, 0.4, 40);
+}
+function tryGrab(hand) {
+  const palm = palmOf(hand);
+  let best = null, bestDistance = GRAB_REACH;
+  for (const o of objects) {
+    const d = distanceTo(o, palm);
+    if (d < bestDistance) { best = o; bestDistance = d; }
+  }
+  if (best) take(hand, best);
+}
+function letGo(hand, throwVelocity) {
+  const o = hand.held;
+  if (!o) return;
+  hand.held = null;
+  o.heldBy = null;
+  o.vel.copy(throwVelocity || hand.vel);
+  if (o.vel.length() > 14) o.vel.multiplyScalar(14 / o.vel.length());
+  o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
+}
+function carry(hand) {
+  const o = hand.held;
+  if (!o) return;
+  o.mesh.quaternion.copy(hand.quat).multiply(hand.gripTurn);
+  o.pos.copy(hand.gripOffset).applyQuaternion(hand.quat).add(hand.pos);
+  o.vel.copy(hand.vel);
+}
+
+// ===== THE OTHER PERSON: stands still until something hits them =====
+const person = {
+  body: makeCharacter(PERSON_LOOK), pos: V(0, 0, -2.2), start: V(0, 0, -2.2), yaw: Math.PI,
+  vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: 0,
+  neck: V(0, 1.44, -2.2), headPos: V(0, 1.6, -2.2),
+};
+function hitPerson(direction, power, onHead, side) {
+  const p = clamp(power, 0.6, 3) * STUMBLE;
+  const push = V(direction.x, 0, direction.z);
+  if (push.lengthSq() < 0.001) push.set(0, 0, -1);
+  push.normalize();
+  person.vel.addScaledVector(push, p * 0.95);
+  person.leanVel.addScaledVector(push, p * (onHead ? 1.1 : 1.4));
+  person.headTipVel.addScaledVector(push, p * (onHead ? 5 : -2));
+  person.twistVel += side * p * 2.2;
+  person.stagger = Math.min(1.3, person.stagger + 0.45 + p * 0.25);
+  person.body.blink = 0.35;
+}
+function updatePerson(dt) {
+  const p = person;
+  p.time += dt;
+  p.pos.addScaledVector(p.vel, dt);
+  p.vel.multiplyScalar(Math.exp(-2.6 * dt));
+  p.stagger = Math.max(0, p.stagger - dt);
+  const wobble = Math.min(1, p.stagger);
+  p.leanVel.addScaledVector(p.lean, -42 * dt).multiplyScalar(Math.exp(-5 * dt));
+  p.lean.addScaledVector(p.leanVel, dt);
+  if (p.lean.length() > 0.6) p.lean.multiplyScalar(0.6 / p.lean.length());
+  p.headTipVel.addScaledVector(p.headTip, -110 * dt).multiplyScalar(Math.exp(-9 * dt));
+  p.headTip.addScaledVector(p.headTipVel, dt);
+  if (p.headTip.length() > 0.7) p.headTip.multiplyScalar(0.7 / p.headTip.length());
+  p.twistVel = (p.twistVel - p.twist * 45 * dt) * Math.exp(-6 * dt);
+  p.twist = clamp(p.twist + p.twistVel * dt, -0.7, 0.7);
+  keepOutOfTables(p.pos, 0.25);
+
+  // Walking into them gives a gentle nudge
+  const eye = camera.getWorldPosition(V());
+  const gap = V(p.pos.x - eye.x, 0, p.pos.z - eye.z), dist = gap.length();
+  if (dist < 0.36 && dist > 0.001) p.pos.addScaledVector(gap, (0.36 - dist) / dist);
+
+  const yaw = p.yaw + p.twist, turn = yawTurn(yaw);
+  const breathe = Math.sin(p.time * 1.6) * 0.004;
+  const sway = V(Math.sin(p.time * 11), 0, 0).multiplyScalar(0.05 * wobble).applyQuaternion(turn);
+  const hip = V(p.pos.x, 0.93 - wobble * 0.06, p.pos.z).addScaledVector(p.lean, 0.1);
+  const lean = V().copy(p.lean).add(sway);
+  const spine = V(lean.x, 1, lean.z).normalize();
+  p.neck.copy(hip).addScaledVector(spine, 0.51 + breathe);
+  const tip = V(lean.x * 0.7 + p.headTip.x, 1, lean.z * 0.7 + p.headTip.z).normalize();
+  const headQuat = new THREE.Quaternion().setFromUnitVectors(UP, tip).multiply(turn);
+  p.headPos.copy(p.neck).addScaledVector(tip, 0.18);
+
+  const hands = {};
+  for (const side of SIDES) {
+    const s = sign[side];
+    const wave = Math.sin(p.time * 13 + s) * 0.1 * wobble;
+    const rest = V(s * 0.27, -0.6 + breathe, -0.03), balance = V(s * 0.55, -0.12 + wave, -0.24 + wave);
+    const pos = rest.lerp(balance, wobble).applyQuaternion(turn).add(p.neck);
+    const hang = yawTurn(-s * Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.PI / 2 * (1 - wobble * 0.8)));
+    hands[side] = { pos, quat: new THREE.Quaternion().copy(turn).multiply(hang.slerp(new THREE.Quaternion(), wobble * 0.7)) };
+    const c = 0.22 - wobble * 0.17;
+    curlFingers(p.body.arms[side].hand, [c, c, c * 1.1, c * 1.2, c * 1.3], dt);
+  }
+  poseCharacter(p.body, { hip, neck: p.neck, yaw, headPos: p.headPos, headQuat, hands }, dt);
+  p.body.blink = Math.max(0, p.body.blink - dt);
+  if (p.time % 3.7 < 0.12) p.body.blink = Math.max(p.body.blink, 0.03);
+  for (const eye of p.body.eyes) eye.scale.y = p.body.blink > 0 ? 0.15 : 1;
+  p.body.mouth.scale.set(1.7 - wobble * 0.6, 0.3 + wobble * 1.1, 0.5);
+}
+
+// Did something moving from a to b touch them? Returns where, or null.
+function touchPerson(a, b, r) {
+  const move = V().subVectors(b, a), len2 = move.lengthSq();
+  const nearest = (x, y, z) => {
+    const t = len2 > 1e-9 ? clamp(((x - a.x) * move.x + (y - a.y) * move.y + (z - a.z) * move.z) / len2, 0, 1) : 1;
+    return V().copy(a).addScaledVector(move, t);
+  };
+  const h = person.headPos, atHead = nearest(h.x, h.y, h.z);
+  if (atHead.distanceTo(h) < 0.12 + r) return { head: true, centre: h, point: atHead };
+  const hip = person.body.pelvis.position, n = person.neck;
+  for (let i = 0; i <= 4; i++) {
+    const c = V().lerpVectors(hip, n, i / 4), at = nearest(c.x, c.y, c.z);
+    if (at.distanceTo(c) < 0.165 + r) return { head: false, centre: c, point: at };
+  }
+  return null;
+}
+// Which way a hit twists them: +1 or -1 depending on the shoulder it lands on
+function twistSide(hit, direction) {
+  const dx = hit.point.x - hit.centre.x, dz = hit.point.z - hit.centre.z;
+  return clamp((dz * direction.x - dx * direction.z) * 8, -1, 1);
+}
+function checkPunch(hand, dt) {
+  hand.cooldown = Math.max(0, hand.cooldown - dt);
+  const speed = hand.vel.length();
+  if (hand.cooldown > 0 || speed < PUNCH_SPEED) return;
+  const tip = hand.held ? V().copy(hand.held.pos) : V(0, 0, -0.05).applyQuaternion(hand.quat).add(hand.pos);
+  const before = V().copy(tip).addScaledVector(hand.vel, -Math.min(dt, 0.05));
+  const reach = hand.held ? Math.min(0.2, hand.held.half.length() * 0.7) : 0.05;
+  const hit = touchPerson(before, tip, reach);
+  if (!hit) return;
+  // Only counts when moving towards them, so pulling away does nothing
+  if (V().subVectors(hit.centre, before).dot(hand.vel) <= 0) return;
+  const direction = V().copy(hand.vel).normalize();
+  hitPerson(direction, speed * 0.5, hit.head, twistSide(hit, direction));
+  hand.cooldown = 0.4;
+  buzz(hand, 0.9, 90);
+}
+function objectsHitPerson(dt) {
+  for (const o of objects) {
+    if (o.heldBy) continue;
+    const r = Math.min(o.half.x, o.half.y, o.half.z);
+    const before = V().copy(o.pos).addScaledVector(o.vel, -dt);
+    const hit = touchPerson(before, o.pos, r);
+    if (hit) {
+      const out = V(hit.point.x - hit.centre.x, 0, hit.point.z - hit.centre.z);
+      if (out.lengthSq() < 1e-6) out.set(-o.vel.x, 0, -o.vel.z);
+      if (out.lengthSq() < 1e-6) out.set(0, 0, 1);
+      out.normalize();
+      const into = -out.dot(o.vel);
+      if (into > 1.5) {
+        const direction = V().copy(o.vel).normalize();
+        hitPerson(direction, 0.4 + into * 0.16, hit.head, twistSide(hit, direction));
+      }
+      if (into > 0) o.vel.addScaledVector(out, into * 1.35);
+      const keep = (hit.head ? 0.12 : 0.165) + r + 0.005;
+      o.pos.x = hit.centre.x + out.x * keep;
+      o.pos.z = hit.centre.z + out.z * keep;
+    } else if (o.pos.y < 0.85) {
+      // Legs
+      const dx = o.pos.x - person.pos.x, dz = o.pos.z - person.pos.z, d = Math.hypot(dx, dz), keep = 0.16 + r;
+      if (d < keep && d > 0.001) {
+        o.pos.x += dx / d * (keep - d); o.pos.z += dz / d * (keep - d);
+        const into = -(o.vel.x * dx + o.vel.z * dz) / d;
+        if (into > 0) { o.vel.x += dx / d * into * 1.4; o.vel.z += dz / d * into * 1.4; }
+        if (into > 3) hitPerson(V(-dx / d, 0, -dz / d), 0.6, false, 0);
+      }
+    }
+  }
 }
 
 // ===== MOVEMENT =====
-const forward = new THREE.Vector3();
-const right = new THREE.Vector3();
-const UP = new THREE.Vector3(0, 1, 0);
-
+const forward = V(), right = V();
 // x: left/right, y: forward/back (forward is negative, like a thumbstick)
 function movePlayer(x, y, dt) {
   const amount = Math.hypot(x, y);
@@ -121,76 +703,206 @@ function movePlayer(x, y, dt) {
   if (forward.lengthSq() < 1e-6) return;
   forward.normalize();
   right.crossVectors(forward, UP);
-  player.position.addScaledVector(forward, -y * MOVE_SPEED * dt);
-  player.position.addScaledVector(right, x * MOVE_SPEED * dt);
+  const eye = camera.getWorldPosition(V()), goal = V().copy(eye);
+  goal.addScaledVector(forward, -y * MOVE_SPEED * dt).addScaledVector(right, x * MOVE_SPEED * dt);
+  keepOutOfTables(goal, 0.12);
+  // Never shove the view further than a normal step
+  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * dt;
+  if (step.length() > most) step.multiplyScalar(most / step.length());
+  player.position.add(step);
 }
-
 // Turns around the player's head, not the middle of the room
-const before = new THREE.Vector3();
-const after = new THREE.Vector3();
 function turnPlayer(radians) {
-  camera.getWorldPosition(before);
+  const before = camera.getWorldPosition(V());
   player.rotation.y += radians;
   player.updateMatrixWorld(true);
-  camera.getWorldPosition(after);
+  const after = camera.getWorldPosition(V());
   player.position.x += before.x - after.x;
   player.position.z += before.z - after.z;
+  myYaw += radians;
+  myHands.left.fresh = myHands.right.fresh = true;
 }
 
-let readyToTurn = true;
+let readyToTurn = true, readyToReset = true;
 function updateVR(dt) {
-  const leftAxes = hands.left?.source.gamepad?.axes;
+  const leftAxes = myHands.left.source?.gamepad?.axes;
   if (leftAxes) movePlayer(leftAxes[2] ?? 0, leftAxes[3] ?? 0, dt);
+  const turn = myHands.right.source?.gamepad?.axes[2] ?? 0;
+  if (readyToTurn && Math.abs(turn) > 0.7) { turnPlayer(-Math.sign(turn) * rad(SNAP_TURN)); readyToTurn = false; }
+  else if (Math.abs(turn) < 0.3) readyToTurn = true;
+  const a = !!myHands.right.source?.gamepad?.buttons[4]?.pressed;
+  if (a && readyToReset) resetAll();
+  readyToReset = !a;
+}
 
-  const turn = hands.right?.source.gamepad?.axes[2] ?? 0;
-  if (readyToTurn && Math.abs(turn) > 0.7) {
-    turnPlayer(-Math.sign(turn) * THREE.MathUtils.degToRad(SNAP_TURN));
-    readyToTurn = false;
-  } else if (Math.abs(turn) < 0.3) {
-    readyToTurn = true;
+const tilt = (hand) => new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -sign[hand.side] * rad(HAND_ROLL));
+// Hands sit in front of you when there are no controllers
+function restingHand(hand, eye) {
+  const s = sign[hand.side];
+  const lookWay = camera.getWorldQuaternion(new THREE.Quaternion());
+  const rest = V(s * Math.min(0.22, 0.04 + camera.aspect * 0.2), -0.25, -0.44).applyQuaternion(yawTurn(myYaw)).add(eye);
+  const punch = V(s * 0.04, -0.1, -0.72).applyQuaternion(lookWay).add(eye);
+  const amount = hand.punch > 0 ? Math.sin(Math.min(1, (0.36 - hand.punch) / 0.36) * Math.PI) : 0;
+  hand.pos.copy(rest.lerp(punch, amount));
+  hand.quat.copy(lookWay).multiply(tilt(hand));
+  hand.punch = Math.max(0, hand.punch - dtNow);
+}
+let dtNow = 0;
+
+function updatePlayer(dt) {
+  dtNow = dt;
+  const inVR = renderer.xr.isPresenting;
+  player.updateMatrixWorld(true);
+  const eye = camera.getWorldPosition(V());
+  const headQuat = camera.getWorldQuaternion(new THREE.Quaternion());
+
+  // The body follows the head, and lets you look around a little first
+  const facing = camera.getWorldDirection(V());
+  if (Math.hypot(facing.x, facing.z) > 0.25) {
+    const diff = Math.atan2(Math.sin(Math.atan2(-facing.x, -facing.z) - myYaw), Math.cos(Math.atan2(-facing.x, -facing.z) - myYaw));
+    const free = me.vel.length() > 0.4 || !inVR ? 0 : 0.5;
+    if (Math.abs(diff) > free) myYaw += (diff - Math.sign(diff) * free) * (1 - Math.exp(-8 * dt));
   }
 
-  // Squeeze the grip button to curl the fingers
-  for (const hand of [hands.left, hands.right]) {
-    if (!hand) continue;
-    const squeeze = hand.source.gamepad?.buttons[1]?.value ?? 0;
-    hand.model.userData.fingers.rotation.x = -squeeze * 1.3;
-    hand.model.userData.fingers.position.set(0, -0.03 * squeeze, -0.078 + 0.03 * squeeze);
+  for (const side of SIDES) {
+    const hand = myHands[side];
+    let curls;
+    if (inVR && hand.controller) {
+      hand.controller.getWorldPosition(hand.pos);
+      hand.controller.getWorldQuaternion(hand.quat);
+      hand.pos.add(V(0, 0, 0.05).applyQuaternion(hand.quat));
+      hand.quat.multiply(tilt(hand));
+      const b = hand.source.gamepad?.buttons ?? [];
+      const trigger = b[0]?.value ?? 0, grip = b[1]?.value ?? 0;
+      const thumb = [3, 4, 5].some((i) => b[i]?.touched) ? 0.7 : grip * 0.9;
+      curls = [thumb, 0.08 + trigger * 0.92, 0.08 + grip * 0.92, 0.1 + grip * 0.9, 0.12 + grip * 0.88];
+    } else {
+      restingHand(hand, eye);
+      const c = hand.punch > 0 ? 1 : 0.25;
+      curls = [c * 0.8, c, c, c, c];
+    }
+    if (hand.fresh) { hand.last.copy(hand.pos); hand.vel.set(0, 0, 0); hand.fresh = false; }
+    const v = V().subVectors(hand.pos, hand.last).divideScalar(Math.max(dt, 0.001));
+    hand.last.copy(hand.pos);
+    hand.vel.lerp(v, 1 - Math.exp(-35 * dt));
+
+    if (inVR && hand.controller) {
+      const grip = hand.source.gamepad?.buttons[1]?.value ?? 0;
+      const gripping = hand.wasGripping ? grip > 0.3 : grip > 0.6;
+      if (gripping && !hand.wasGripping) tryGrab(hand);
+      if (!gripping && hand.wasGripping) letGo(hand);
+      hand.wasGripping = gripping;
+    }
+    carry(hand);
+    checkPunch(hand, dt);
+    if (hand.held) curls = curls.map((_, i) => hand.held.curl * (i ? 1 : 0.8));
+    curlFingers(me.arms[side].hand, curls, dt);
   }
+
+  const headPos = V(0, -0.02, 0.09).applyQuaternion(headQuat).add(eye);
+  const turn = yawTurn(myYaw);
+  const neck = V(0, -0.17, 0.02).applyQuaternion(turn).add(headPos);
+  const hip = V(neck.x, clamp(eye.y * 0.58, 0.25, 1.1), neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
+  if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2, neck.y - 0.3);
+  poseCharacter(me, { hip, neck, yaw: myYaw, headPos, headQuat, hands: myHands }, dt);
+  const seeMyself = !inVR && viewMode > 0;
+  me.head.visible = me.neck.visible = seeMyself;
+  me.mouth.scale.set(1.7, 0.3, 0.5);
+}
+
+function resetAll() {
+  resetObjects();
+  person.pos.copy(person.start);
+  for (const v of [person.vel, person.lean, person.leanVel, person.headTip, person.headTipVel]) v.set(0, 0, 0);
+  person.stagger = person.twist = person.twistVel = 0;
+  refreshButtons();
 }
 
 // ===== COMPUTER AND PHONE CONTROLS (for testing without a headset) =====
+const $ = (id) => document.getElementById(id);
+const refreshButtons = () => { $('grab').textContent = myHands.right.held ? 'Throw' : 'Grab'; };
+function screenGrab() {
+  if (renderer.xr.isPresenting) return;
+  const hand = myHands.right, look = camera.getWorldDirection(V());
+  if (hand.held) {
+    letGo(hand, V().copy(look).multiplyScalar(6.5).add(V(0, 1.6, 0)));
+  } else {
+    // Picks whatever is closest to the middle of the view, within reach
+    const eye = camera.getWorldPosition(V());
+    let best = null, bestScore = 0.8;
+    for (const o of objects) {
+      const to = V().subVectors(o.pos, eye), d = to.length();
+      const score = to.divideScalar(d).dot(look);
+      if (d < 2.4 && score > bestScore) { best = o; bestScore = score; }
+    }
+    if (best) {
+      best.pos.copy(palmOf(hand)).add(V(0, -0.02 - best.ext.y, 0));
+      take(hand, best);
+    }
+  }
+  refreshButtons();
+}
+function screenPunch() {
+  if (renderer.xr.isPresenting) return;
+  const hand = myHands.right.held || myHands.right.punch > 0 ? myHands.left : myHands.right;
+  if (hand.punch <= 0) hand.punch = 0.36;
+}
+let viewMode = 0; // 0: through your eyes, 1: from behind, 2: from the front
+const viewCamera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
+viewCamera.rotation.order = 'YXZ';
+scene.add(viewCamera);
+function placeViewCamera() {
+  const eye = camera.getWorldPosition(V()), yaw = camera.rotation.y + player.rotation.y;
+  if (viewMode === 1) {
+    viewCamera.rotation.set(clamp(camera.rotation.x, -0.9, 0.3) - 0.12, yaw, 0);
+    viewCamera.position.copy(eye).add(V(0.35, 0.25, 2.1).applyQuaternion(yawTurn(yaw)));
+  } else {
+    viewCamera.rotation.set(-0.2, yaw + Math.PI, 0);
+    viewCamera.position.copy(eye).add(V(0, 0, -2.2).applyQuaternion(yawTurn(yaw)));
+  }
+}
+$('grab').addEventListener('click', screenGrab);
+$('punch').addEventListener('click', screenPunch);
+$('view').addEventListener('click', () => { viewMode = (viewMode + 1) % 3; });
+$('reset').addEventListener('click', resetAll);
+
 const keys = new Set();
-addEventListener('keydown', (e) => keys.add(e.code));
+addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'KeyE') screenGrab();
+  if (e.code === 'KeyF') screenPunch();
+  if (e.code === 'KeyV') viewMode = (viewMode + 1) % 3;
+  if (e.code === 'KeyR') resetAll();
+});
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
 const canvas = renderer.domElement;
 const touchStick = { id: null, startX: 0, startY: 0, x: 0, y: 0 };
-const look = { id: null, x: 0, y: 0 };
-
+const drag = { id: null, x: 0, y: 0 };
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   if (e.pointerType === 'touch' && e.clientX < innerWidth / 2 && touchStick.id === null) {
     Object.assign(touchStick, { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: 0, y: 0 });
-  } else if (look.id === null) {
-    Object.assign(look, { id: e.pointerId, x: e.clientX, y: e.clientY });
+  } else if (drag.id === null) {
+    Object.assign(drag, { id: e.pointerId, x: e.clientX, y: e.clientY });
   }
 });
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerId === touchStick.id) {
     touchStick.x = (e.clientX - touchStick.startX) / 60;
     touchStick.y = (e.clientY - touchStick.startY) / 60;
-  } else if (e.pointerId === look.id) {
-    camera.rotation.y -= (e.clientX - look.x) * 0.005;
-    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - (e.clientY - look.y) * 0.005, -1.5, 1.5);
-    look.x = e.clientX;
-    look.y = e.clientY;
+  } else if (e.pointerId === drag.id) {
+    camera.rotation.y -= (e.clientX - drag.x) * 0.005;
+    camera.rotation.x = clamp(camera.rotation.x - (e.clientY - drag.y) * 0.005, -1.5, 1.5);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
   }
 });
 function endPointer(e) {
   if (e.pointerId === touchStick.id) Object.assign(touchStick, { id: null, x: 0, y: 0 });
-  if (e.pointerId === look.id) look.id = null;
+  if (e.pointerId === drag.id) drag.id = null;
 }
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
@@ -203,33 +915,40 @@ function updateScreen(dt) {
 }
 
 // ===== ENTER VR BUTTON =====
-const button = document.getElementById('vr');
-const help = document.getElementById('help');
+const vrButton = $('vr'), help = $('help');
 help.textContent = matchMedia('(pointer: coarse)').matches
   ? 'Drag the left side to move, the right side to look'
-  : 'WASD or arrow keys to move, drag to look';
+  : 'WASD to move, drag to look, E to grab or throw, F to punch, V to change view, R to reset';
 
 let session = null;
 async function setupVR() {
   let supported = false;
   try { supported = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-vr'); } catch {}
-  button.disabled = !supported;
-  button.textContent = supported ? 'Enter VR' : 'Open on a headset for VR';
+  vrButton.disabled = !supported;
+  vrButton.textContent = supported ? 'Enter VR' : 'Open on a headset for VR';
 }
-button.addEventListener('click', async () => {
+function startFresh() {
+  for (const side of SIDES) { letGo(myHands[side], V()); myHands[side].fresh = true; myHands[side].punch = 0; }
+  refreshButtons();
+}
+vrButton.addEventListener('click', async () => {
   if (session) { session.end(); return; }
   try {
     session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
       session = null;
-      button.textContent = 'Enter VR';
+      vrButton.textContent = 'Enter VR';
       camera.position.set(0, EYE_HEIGHT, 0);
       camera.rotation.set(0, 0, 0);
+      startFresh();
       setTimeout(fitScreen, 0);
     });
+    startFresh();
     await renderer.xr.setSession(session);
-    button.textContent = 'Exit VR';
+    vrButton.textContent = 'Exit VR';
   } catch (err) {
+    if (session) { try { await session.end(); } catch {} }
+    session = null;
     help.textContent = 'VR could not start: ' + err.message;
   }
 });
@@ -237,23 +956,32 @@ setupVR();
 
 function fitScreen() {
   if (renderer.xr.isPresenting) return;
-  camera.fov = 70;
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  for (const c of [camera, viewCamera]) {
+    c.aspect = innerWidth / innerHeight;
+    c.fov = c.aspect < 1 ? 85 : 70;
+    c.updateProjectionMatrix();
+  }
   renderer.setSize(innerWidth, innerHeight);
 }
 addEventListener('resize', fitScreen);
+fitScreen();
 
 // ===== GAME LOOP: runs every frame =====
-const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);
+function update(dt) {
   if (renderer.xr.isPresenting) updateVR(dt);
   else updateScreen(dt);
+  updatePlayer(dt);
+  for (let i = 0; i < 2; i++) { stepObjects(dt / 2); objectsHitPerson(dt / 2); }
+  updatePerson(dt);
+  updateShadows();
 
   // Add your own game code here
-
-  renderer.render(scene, camera);
+}
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  update(Math.min(clock.getDelta(), 0.05));
+  if (!renderer.xr.isPresenting && viewMode > 0) { placeViewCamera(); renderer.render(scene, viewCamera); }
+  else renderer.render(scene, camera);
 });
 </script>
 </body>
