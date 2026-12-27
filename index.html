@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>VR Base Template</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc4dd; font-family: system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #help {
+    position: fixed; top: 12px; left: 12px; right: 12px; text-align: center;
+    color: #14303f; font-size: 15px; line-height: 1.4; pointer-events: none;
+  }
+  #vr {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    padding: 14px 28px; border: 0; border-radius: 10px;
+    background: #14303f; color: #fff; font: 600 17px system-ui, sans-serif; cursor: pointer;
+  }
+  #vr:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+<div id="help">Loading…</div>
+<button id="vr" disabled>Checking for VR…</button>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ===== SETTINGS: easy things to change =====
+const MOVE_SPEED = 2.5;     // metres per second
+const SNAP_TURN  = 30;      // degrees per flick of the right stick
+const EYE_HEIGHT = 1.6;     // metres, only used outside VR
+const DEADZONE   = 0.15;    // ignores tiny stick drift
+const HAND_COLOR = { left: 0x2f80ed, right: 0xeb5757 };
+
+// ===== SCENE =====
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fc4dd);
+scene.fog = new THREE.Fog(0x9fc4dd, 15, 50);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.5));
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.prepend(renderer.domElement);
+
+// Floor grid, so you can tell that you are moving
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(200, 200),
+  new THREE.MeshLambertMaterial({ color: 0xdfe7ea })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = -0.01;
+scene.add(floor, new THREE.GridHelper(200, 200, 0x55707e, 0xa9bac2));
+
+// ===== PLAYER =====
+// "player" is the whole person. Move it to move the player.
+// The camera is the head, and the headset controls it in VR.
+const player = new THREE.Group();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
+camera.rotation.order = 'YXZ';
+camera.position.y = EYE_HEIGHT;
+player.add(camera);
+scene.add(player);
+
+function makeHand(side) {
+  const hand = new THREE.Group();
+  const mat = new THREE.MeshLambertMaterial({ color: HAND_COLOR[side] });
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 0.09), mat);
+  const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.025, 0.07), mat);
+  fingers.position.z = -0.078;
+  const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.06), mat);
+  thumb.position.set(side === 'left' ? 0.045 : -0.045, 0.005, -0.03);
+  hand.add(palm, fingers, thumb);
+  hand.userData.fingers = fingers;
+  return hand;
+}
+
+// hands.left and hands.right hold each controller's model and buttons
+const hands = { left: null, right: null };
+
+for (let i = 0; i < 2; i++) {
+  const grip = renderer.xr.getController(i); // points where the player points
+  player.add(grip);
+  grip.addEventListener('connected', (e) => {
+    const side = e.data.handedness;
+    if (side !== 'left' && side !== 'right') return;
+    const model = makeHand(side);
+    model.position.z = 0.06;
+    grip.add(model);
+    grip.userData.side = side;
+    hands[side] = { grip, model, source: e.data };
+  });
+  grip.addEventListener('disconnected', () => {
+    const side = grip.userData.side;
+    if (!side) return;
+    grip.remove(hands[side].model);
+    hands[side] = null;
+    grip.userData.side = null;
+  });
+}
+
+// ===== MOVEMENT =====
+const forward = new THREE.Vector3();
+const right = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+// x: left/right, y: forward/back (forward is negative, like a thumbstick)
+function movePlayer(x, y, dt) {
+  const amount = Math.hypot(x, y);
+  if (amount < DEADZONE) return;
+  if (amount > 1) { x /= amount; y /= amount; }
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) return;
+  forward.normalize();
+  right.crossVectors(forward, UP);
+  player.position.addScaledVector(forward, -y * MOVE_SPEED * dt);
+  player.position.addScaledVector(right, x * MOVE_SPEED * dt);
+}
+
+// Turns around the player's head, not the middle of the room
+const before = new THREE.Vector3();
+const after = new THREE.Vector3();
+function turnPlayer(radians) {
+  camera.getWorldPosition(before);
+  player.rotation.y += radians;
+  player.updateMatrixWorld(true);
+  camera.getWorldPosition(after);
+  player.position.x += before.x - after.x;
+  player.position.z += before.z - after.z;
+}
+
+let readyToTurn = true;
+function updateVR(dt) {
+  const leftAxes = hands.left?.source.gamepad?.axes;
+  if (leftAxes) movePlayer(leftAxes[2] ?? 0, leftAxes[3] ?? 0, dt);
+
+  const turn = hands.right?.source.gamepad?.axes[2] ?? 0;
+  if (readyToTurn && Math.abs(turn) > 0.7) {
+    turnPlayer(-Math.sign(turn) * THREE.MathUtils.degToRad(SNAP_TURN));
+    readyToTurn = false;
+  } else if (Math.abs(turn) < 0.3) {
+    readyToTurn = true;
+  }
+
+  // Squeeze the grip button to curl the fingers
+  for (const hand of [hands.left, hands.right]) {
+    if (!hand) continue;
+    const squeeze = hand.source.gamepad?.buttons[1]?.value ?? 0;
+    hand.model.userData.fingers.rotation.x = -squeeze * 1.3;
+    hand.model.userData.fingers.position.set(0, -0.03 * squeeze, -0.078 + 0.03 * squeeze);
+  }
+}
+
+// ===== COMPUTER AND PHONE CONTROLS (for testing without a headset) =====
+const keys = new Set();
+addEventListener('keydown', (e) => keys.add(e.code));
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+const canvas = renderer.domElement;
+const touchStick = { id: null, startX: 0, startY: 0, x: 0, y: 0 };
+const look = { id: null, x: 0, y: 0 };
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  if (e.pointerType === 'touch' && e.clientX < innerWidth / 2 && touchStick.id === null) {
+    Object.assign(touchStick, { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: 0, y: 0 });
+  } else if (look.id === null) {
+    Object.assign(look, { id: e.pointerId, x: e.clientX, y: e.clientY });
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId === touchStick.id) {
+    touchStick.x = (e.clientX - touchStick.startX) / 60;
+    touchStick.y = (e.clientY - touchStick.startY) / 60;
+  } else if (e.pointerId === look.id) {
+    camera.rotation.y -= (e.clientX - look.x) * 0.005;
+    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - (e.clientY - look.y) * 0.005, -1.5, 1.5);
+    look.x = e.clientX;
+    look.y = e.clientY;
+  }
+});
+function endPointer(e) {
+  if (e.pointerId === touchStick.id) Object.assign(touchStick, { id: null, x: 0, y: 0 });
+  if (e.pointerId === look.id) look.id = null;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+function updateScreen(dt) {
+  const down = (...codes) => codes.some((c) => keys.has(c)) ? 1 : 0;
+  const x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
+  const y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp');
+  movePlayer(x + touchStick.x, y + touchStick.y, dt);
+}
+
+// ===== ENTER VR BUTTON =====
+const button = document.getElementById('vr');
+const help = document.getElementById('help');
+help.textContent = matchMedia('(pointer: coarse)').matches
+  ? 'Drag the left side to move, the right side to look'
+  : 'WASD or arrow keys to move, drag to look';
+
+let session = null;
+async function setupVR() {
+  let supported = false;
+  try { supported = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-vr'); } catch {}
+  button.disabled = !supported;
+  button.textContent = supported ? 'Enter VR' : 'Open on a headset for VR';
+}
+button.addEventListener('click', async () => {
+  if (session) { session.end(); return; }
+  try {
+    session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+    session.addEventListener('end', () => {
+      session = null;
+      button.textContent = 'Enter VR';
+      camera.position.set(0, EYE_HEIGHT, 0);
+      camera.rotation.set(0, 0, 0);
+      setTimeout(fitScreen, 0);
+    });
+    await renderer.xr.setSession(session);
+    button.textContent = 'Exit VR';
+  } catch (err) {
+    help.textContent = 'VR could not start: ' + err.message;
+  }
+});
+setupVR();
+
+function fitScreen() {
+  if (renderer.xr.isPresenting) return;
+  camera.fov = 70;
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', fitScreen);
+
+// ===== GAME LOOP: runs every frame =====
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (renderer.xr.isPresenting) updateVR(dt);
+  else updateScreen(dt);
+
+  // Add your own game code here
+
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
