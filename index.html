@@ -96,7 +96,7 @@ const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
-const GAME_VERSION = 7;     // everyone in a room needs the same version
+const GAME_VERSION = 8;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -286,6 +286,7 @@ const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length,
   bow: [[210, 140], 0.14, 2600, 0.08, 0.25],
   stop: [[60, 90, 121], 1.6, 260, 0.9, 0.5],
   start: [[440, 660, 880], 0.7, 5000, 0.25, 0.2],
+  cold: [[880, 660, 440], 0.9, 300, 0.12, 0.22],
   slice: [[320], 0.09, 5200, 0.13, 0.3],
   zap: [[90, 1900], 0.16, 7000, 0.22, 0.25],
   ice: [[1800, 2400, 3100], 0.3, 6000, 0.1, 0.12],
@@ -795,6 +796,11 @@ function makeHead(look, m) {
       },
       tint: (p, c, t, v) => c.copy(cloth).multiplyScalar(0.82 + 0.25 * v + 0.08 * Math.sin(t * 9 + v * 8)) }), m.shirt);
   }
+  if (look.braids) for (const s of [-1, 1]) {
+    // Two plaits that hang down in front of the shoulders
+    for (let i = 0; i < 8; i++) { const u = i / 7, knot = add(ball(0.0165 - u * 0.004), m.hair, s * (0.071 + 0.012 * Math.sin(u * 3)) + (i % 2 ? 0.003 : -0.003), -0.03 - i * 0.0195, 0.012 - u * 0.075); knot.scale.y = 1.05; }
+    add(new THREE.TorusGeometry(0.0095, 0.0045, 6, 12), m.gold, s * 0.074, -0.181, -0.062).rotation.x = Math.PI / 2;
+  }
   if (look.mask) add(sculpt([[-0.122, 0.018, 0.02, -0.048], [-0.112, 0.034, 0.036, -0.045], [-0.08, 0.057, 0.071, -0.024], [-0.05, 0.066, 0.086, -0.013], [-0.032, 0.07, 0.093, -0.008], [-0.024, 0.0695, 0.09, -0.006]], { n: 30, rows: 12, front: 0.35, color: look.mask, move: (p, t) => { if (p.z < 0) p.z -= 0.019 * bump(p.x, p.y, 0, -0.034, 0.014, 0.02) + 0.01 * bump(p.x, p.y, 0, -0.1, 0.022, 0.016) + 0.005 * bump(p.x, p.y, 0, -0.068, 0.022, 0.014) + 0.0015 * Math.sin(p.y * 260 + p.x * 40); }, tint: (p, c) => c.multiplyScalar(0.92 + 0.1 * Math.sin(p.y * 260 + p.x * 40)) }), m.shirt);
   return skull;
 }
@@ -815,12 +821,35 @@ function makeEyes(look, m, head) {
     const lid = new THREE.Mesh(sculpt([0, 0.5, 0.95, 1.28, 1.36].map((a) => [Math.cos(a) * R * 1.1, Math.max(0.0002, Math.sin(a) * R * 1.1)]).reverse(), { n: 18, tint: (p, c, t, v) => { c.copy(lidColor); if (v < 0.2) c.multiplyScalar(look.female ? 0.22 : 0.4); } }), m.skin);
     lid.position.copy(ball.position);
     head.add(lid);
-    eye.lid = lid;
+    Object.assign(eye, { lid, ball });
+    for (const [name, shape] of [['cross', CROSS], ['swirl', SWIRL]]) {
+      const holder = new THREE.Group(), model = eye[name] = new THREE.Mesh(shape, m.skin);
+      holder.position.set(s * 0.0335, 0.004, -0.0715); holder.rotation.y = -s * 0.3; holder.rotation.x = 0.06;
+      model.scale.setScalar(0.0001);
+      holder.add(model); head.add(holder);
+    }
     eyes.push(eye);
   }
   return eyes;
 }
-function blinkEyes(c, closed) { for (const e of c.eyes) e.lid.rotation.x = closed ? -0.82 : 0.08; }
+// Cartoon eyes: X when someone is beaten, and swirls when they are knocked out
+const CROSS = (() => { const g = new THREE.Group(), black = paint(0x17110f); for (const s of [-1, 1]) { const b = part(new THREE.CapsuleGeometry(0.0036, 0.026, 3, 8), black, g); b.rotation.z = s * Math.PI / 4; b.position.z = -0.0145; } return bake(g).geometry; })();
+const SWIRL = (() => {
+  const g = new THREE.Group(), black = paint(0x2a2440);
+  const disc = part(new THREE.CylinderGeometry(0.0185, 0.0185, 0.004, 20), paint(0xffffff), g); disc.rotation.x = Math.PI / 2; disc.position.z = -0.0135;
+  for (let i = 0; i < 26; i++) { const a = i * 0.52, r = 0.0012 + i * 0.00062, b = part(new THREE.SphereGeometry(0.00205, 6, 4), black, g); b.position.set(Math.cos(a) * r, Math.sin(a) * r, -0.0158); b.scale.set(1, 1, 0.5); }
+  return bake(g).geometry;
+})();
+function setEyes(c, mode, time = 0) {
+  c.eyes.forEach((e, i) => {
+    const open = mode === 'open' || mode === 'shut';
+    e.ball.scale.setScalar(open ? 1 : 0.0001); e.lid.scale.setScalar(open ? 1 : 0.0001);
+    e.cross.scale.setScalar(mode === 'x' ? 1 : 0.0001); e.swirl.scale.setScalar(mode === 'swirl' ? 1 : 0.0001);
+    if (open) e.lid.rotation.x = mode === 'shut' ? -0.82 : 0.08;
+    if (mode === 'swirl') e.swirl.rotation.z = time * (i ? 5 : -5);
+  });
+}
+const blinkEyes = (c, closed) => setEyes(c, closed ? 'shut' : 'open');
 
 // The body, in the pose it is built in: standing with arms straight down and the hips at zero
 const FLIP = new THREE.Quaternion(0, 0, 1, 0); // limbs point down
@@ -985,7 +1014,8 @@ function makeCharacter(plainLook, simple = false) {
   }
   if (simple) {
     const g = new THREE.Group();
-    for (const x of c.head.children) if (x !== c.mouth) { const y = new THREE.Mesh(x.geometry, bakedPaint); y.position.copy(x.position); if (x.geometry === c.eyes[0].lid.geometry || x.geometry === c.eyes[1].lid.geometry) y.rotation.x = -0.82; g.add(y); }
+    g.add(new THREE.Mesh(c.head.children[0].geometry, bakedPaint));
+    for (const e of c.eyes) { const holder = new THREE.Group(); holder.position.copy(e.cross.parent.position); holder.rotation.set(0.06, e.cross.parent.position.x < 0 ? 0.3 : -0.3, 0); holder.add(new THREE.Mesh(CROSS, bakedPaint)); g.add(holder); }
     part(ball(0.04), m.red, g).position.set(0, -0.105, 0.008);
     pieces.head = bake(g);
   }
@@ -1320,14 +1350,6 @@ const EDGE = [[-4.5, -ARENA], [4.5, -ARENA], [-ARENA, -3], [ARENA, -3]];
 const GONG = V(-3.4, 1.35, -1.6), GONG_SIZE = 0.36;
 const BOOK = V(0, 1.12, 0.1), START = V(0, 0, 1.6);
 const furniture = build(() => {
-  const table = (x, z, width, depth) => {
-    for (let i = 0; i < 4; i++) block(0x7a5334, width / 4 - 0.008, 0.055, depth, x - width / 2 + width / 4 * (i + 0.5), 0.822, z);
-    block(0x5b3d26, width - 0.12, 0.08, 0.05, x, 0.75, z - depth / 2 + 0.1);
-    block(0x5b3d26, width - 0.12, 0.08, 0.05, x, 0.75, z + depth / 2 - 0.1);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(0x5b3d26, 0.08, 0.8, 0.08, x + sx * (width / 2 - 0.07), 0.4, z + sz * (depth / 2 - 0.1));
-    solidBox(x, z, width / 2, depth / 2, 0.85);
-  };
-  table(-1.75, 0.2, 0.9, 1.5); table(1.75, 0.2, 0.9, 1.5); table(4, 3, 1.3, 0.8);
   // Bookstand
   put(loft([[0, 0.24], [0.02, 0.27], [0.07, 0.25], [0.12, 0.12], [0.2, 0.075], [0.55, 0.06], [0.85, 0.075], [0.95, 0.13], [1, 0.12]], 18), 0x6b4a30, BOOK.x, 0, BOOK.z);
   put(loft([[0, 0.066], [0.01, 0.09], [0.05, 0.09], [0.06, 0.066]], 18), 0xd0a344, BOOK.x, 0.5, BOOK.z);
@@ -1505,6 +1527,110 @@ function keepOutOfTables(p, r) {
   p.z = clamp(p.z, -ARENA + r, ARENA - r);
 }
 
+// ===== TABLES YOU CAN FLIP =====
+// Lift one by its edge, kick it or blast it. On its side it stops arrows. Do it again to stand it back up.
+const flipTables = [[-1.75, 0.2, 0.9, 1.5], [1.75, 0.2, 0.9, 1.5], [4, 3, 1.3, 0.8]].map(([x, z, width, depth]) => {
+  const g = new THREE.Group(), long = depth >= width; // long tables tip sideways, wide ones tip forwards or back
+  const add = (color, w, h, d, px, py, pz) => { const b = part(new THREE.BoxGeometry(w, h, d), paint(shade(color)), g); b.position.set(px, py, pz); };
+  for (let i = 0; i < 4; i++) add(0x8a5c36, width / 4 - 0.008, 0.055, depth, -width / 2 + width / 4 * (i + 0.5), 0.822, 0);
+  for (const s of [-1, 1]) add(0x5b3d26, width - 0.12, 0.08, 0.05, 0, 0.75, s * (depth / 2 - 0.1));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(0x5b3d26, 0.08, 0.8, 0.08, sx * (width / 2 - 0.07), 0.4, sz * (depth / 2 - 0.1));
+  const mesh = bake(g);
+  scene.add(mesh);
+  const t = { x, z, hx: width / 2, hz: depth / 2, height: 0.85, home: { x, z, hx: width / 2, hz: depth / 2 }, axis: long ? 'x' : 'z', half: long ? width / 2 : depth / 2, mesh, angle: 0, spin: 0, dir: 1, lift: 0, lifted: 0, thrown: false, target: null };
+  furniture.solids.unshift(t);
+  return t;
+});
+const TIPPED = Math.PI / 2;
+function placeTable(t) {
+  const { home, axis, half, dir, angle } = t, turn = Q().setFromAxisAngle(axis === 'x' ? V(0, 0, 1) : V(1, 0, 0), axis === 'x' ? -dir * angle : dir * angle);
+  const foot = V(home.x, 0, home.z); // the edge it turns on
+  foot[axis] += dir * half;
+  t.mesh.quaternion.copy(turn);
+  t.mesh.position.set(0, 0, 0);
+  t.mesh.position[axis] = -dir * half;
+  t.mesh.position.applyQuaternion(turn).add(foot);
+  // Upright it is a table, on its side it is a low wall, and in between it blocks nothing
+  Object.assign(t, home, { height: 0.85 });
+  if (angle > 1.35) { t[axis] = foot[axis] + dir * 0.83; t[axis === 'x' ? 'hx' : 'hz'] = 0.06; t.height = half * 2; }
+  else if (angle > 0.12) { t.hx = t.hz = -9; t.height = 0; }
+}
+// Gives a table a shove. way = the direction of the push
+function pushTable(t, way, power) {
+  const along = way[t.axis];
+  if (Math.abs(along) < 0.3) return;
+  if (t.angle < 0.05) t.dir = Math.sign(along);
+  t.spin += Math.sign(along) * t.dir * power;
+}
+function shoveTables(from, way, reach, power) {
+  for (const t of flipTables) {
+    const at = t.angle > 1.35 ? V(t.x, 0, t.z) : V(t.home.x, 0, t.home.z);
+    const near = V(clamp(from.x, at.x - Math.max(0.06, t.hx), at.x + Math.max(0.06, t.hx)), 0, clamp(from.z, at.z - Math.max(0.06, t.hz), at.z + Math.max(0.06, t.hz)));
+    const to = near.sub(V(from.x, 0, from.z)), d = to.length();
+    if (d < reach && (d < 0.15 || to.divideScalar(d).dot(way) > 0.5)) pushTable(t, way, power);
+  }
+}
+function resetTables() { for (const t of flipTables) { Object.assign(t, { angle: 0, spin: 0, lift: 0, lifted: 0, thrown: false, target: null }); placeTable(t); } }
+function updateTables(dt) {
+  for (const t of flipTables) {
+    const before = t.angle;
+    if (net.mode === 'client') { if (t.target !== null) t.angle += (t.target - t.angle) * (1 - Math.exp(-18 * dt)); }
+    else {
+      t.lifted = Math.max(0, t.lifted - dt);
+      if (t.lifted > 0) { // someone is lifting it
+        const next = t.angle + (t.lift - t.angle) * (1 - Math.exp(-14 * dt));
+        t.spin = clamp((next - t.angle) / Math.max(dt, 0.001), -5, 5);
+        t.angle = next;
+      } else if (t.angle > 0.001 && t.angle < TIPPED || Math.abs(t.spin) > 0.01) {
+        t.spin += (t.angle > 0.58 ? 7 : -7) * dt; // falls whichever way it is leaning
+        t.angle += t.spin * dt;
+      }
+      if (t.angle <= 0) { if (t.spin < -1) sound('thud', V(t.home.x, 0, t.home.z)); t.angle = 0; t.spin = 0; t.thrown = false; }
+      if (t.angle >= TIPPED) { if (t.spin > 1) { sound('kick', V(t.x, 0.3, t.z)); burst(V(t.home.x, 0.1, t.home.z).add(V()[t.axis] === 0 ? V(t.axis === 'x' ? t.dir : 0, 0, t.axis === 'z' ? t.dir : 0) : V()), 0xc9b08a, 16, 1.6); } t.angle = TIPPED; t.spin = 0; }
+      const over = V(t.axis === 'x' ? t.dir : 0, 0, t.axis === 'z' ? t.dir : 0);
+      if (!t.thrown && t.angle > 0.13) {
+        // Everything on top goes flying
+        t.thrown = true;
+        for (const o of objects) if (!o.heldBy && !o.stuck && Math.abs(o.pos.x - t.home.x) < t.home.hx + 0.1 && Math.abs(o.pos.z - t.home.z) < t.home.hz + 0.1 && o.pos.y > 0.8 && o.pos.y < 1.7) {
+          o.pos.y += 0.05;
+          o.vel.addScaledVector(over, 1 + Math.random() * 1.6).add(V((Math.random() - 0.5), 1.6 + Math.random() * 1.6, (Math.random() - 0.5)));
+          o.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(9);
+        }
+      }
+      if (before < 0.75 && t.angle >= 0.75) for (const f of fighters) { // and it knocks people over
+        const dx = f.pos[t.axis] - t.home[t.axis], side = t.axis === 'x' ? 'z' : 'x';
+        if (f.state !== 'off' && dx * t.dir > t.half - 0.1 && dx * t.dir < t.half + 0.95 && Math.abs(f.pos[side] - t.home[side]) < t.home[side === 'x' ? 'hx' : 'hz'] + 0.2) applyHit(f, { dir: over, power: 3.4, damage: 10, blunt: 14, flags: KNOCK });
+      }
+    }
+    if (t.angle !== before || t.mesh.position.y === 0 && before === 0 && !t.placed) { t.placed = true; placeTable(t); }
+  }
+}
+// ----- Lifting one with your hands -----
+function grabTable(hand) {
+  const palm = palmOf(hand);
+  for (const t of flipTables) {
+    if (t.angle > 0.05 && t.angle < 1.35) continue;
+    const dx = Math.abs(palm.x - t.x) - t.hx, dz = Math.abs(palm.z - t.z) - t.hz;
+    const up = t.angle > 1, onEdge = up ? dx < 0.12 && dz < 0.12 && Math.abs(palm.y - t.height) < 0.2 : Math.abs(palm.y - 0.82) < 0.15 && dx < 0.12 && dz < 0.12 && (t.axis === 'x' ? dx : dz) > -0.16;
+    if (!onEdge) continue;
+    // Lift the side nearest to you, and it tips away
+    if (!up && net.mode !== 'client') t.dir = palm[t.axis] < t.home[t.axis] ? 1 : -1;
+    hand.table = { t, y: palm.y, dir: palm[t.axis] < t.home[t.axis] ? 1 : -1, up, at: palm[t.axis] };
+    buzz(hand, 0.5, 50);
+    return true;
+  }
+  return false;
+}
+function liftTable(hand) {
+  const h = hand.table;
+  if (!h) return;
+  const palm = palmOf(hand), { t } = h;
+  // Upright: raise your hand to lift the edge. On its side: pull the top back towards its feet
+  h.angle = h.up ? TIPPED - clamp((h.at - palm[t.axis]) * t.dir / 0.75, 0, 0.95) * TIPPED : Math.asin(clamp((palm.y - h.y) * 1.6 / (t.half * 2), 0, 0.97));
+  if (net.mode !== 'client') { t.lift = h.angle; t.lifted = 0.12; if (!h.up && t.angle < 0.05) t.dir = h.dir; }
+  if (Math.abs(palm.x - t.home.x) > 2.2 || Math.abs(palm.z - t.home.z) > 2.2) hand.table = null;
+}
+
 // ===== OBJECTS YOU CAN GRAB =====
 const objects = [];
 // half = half the width, height and depth
@@ -1544,6 +1670,7 @@ addBall(0.9, 0.13, -2.6, 0.13, 0xb5442f, 0.75);
 addBox(-1.2, 0.18, -3, 0.36, 0.36, 0.36, 0x8a6238);
 
 function resetObjects() {
+  resetTables();
   for (const o of objects) {
     if (o.gear !== undefined && o.holder !== null) continue; // someone is using it
     if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
@@ -1839,7 +1966,7 @@ const JOINT_SIZE = [0.11, 0.08, 0.11, 0.08, 0.08, 0.05, 0.05, 0.045, 0.045, 0.09
 const oldSpots = Array.from({ length: 15 }, () => V());
 
 function goLimp(f, state, push, lift = 0) {
-  const already = f.state === 'rag' || f.state === 'down';
+  const already = floppy(f);
   if (!already) f.flop.forEach((v, i) => {
     v.copy(push).multiplyScalar(i < 9 && i !== 2 ? 1.25 : 0.7).add(V((Math.random() - 0.5) * 0.4, 0.4, (Math.random() - 0.5) * 0.4));
     if (!f.body.j[i].lengthSq()) f.body.j[i].copy(f.pos).setY(1);
@@ -1847,7 +1974,7 @@ function goLimp(f, state, push, lift = 0) {
   else for (const v of f.flop) v.addScaledVector(push, 0.8);
   if (lift) for (const v of f.flop) v.y = Math.max(v.y, 1.8);
   f.lift = Math.max(f.lift, lift);
-  if (f.state !== 'down') enter(f, state);
+  if (f.state !== 'down' && !(f.state === 'ko' && state === 'rag')) enter(f, state);
 }
 function stepRagdoll(f, dt) {
   const p = f.body.j, v = f.flop, cut = f.body.cut;
@@ -1915,7 +2042,7 @@ function addHold(f, h) {
   f.holds.push(h);
   f.vel.set(0, 0, 0); // stop them stumbling out of your grip
   f.leanVel.multiplyScalar(0.25);
-  if (!['rag', 'down', 'frozen', 'held'].includes(f.state)) enter(f, 'held');
+  if (!['rag', 'down', 'ko', 'frozen', 'held'].includes(f.state)) enter(f, 'held');
 }
 function dropHold(f, who, side, item, speed) {
   const before = f.holds.length;
@@ -2317,7 +2444,7 @@ function readHand(hand, i) {
 }
 
 // Each hand remembers where it is, what it holds and how fast it moves
-const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, input: noInput(), wasTrigger: false, wasWheel: false, wasKick: false, reading: false, touching: false, dragFrom: null, hold: null, stab: null, source: null, controller: null, fresh: true,
+const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, input: noInput(), wasTrigger: false, wasWheel: false, wasKick: false, reading: false, touching: false, dragFrom: null, hold: null, stab: null, table: null, bookTrigger: false, source: null, controller: null, fresh: true,
   orb: part(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8a2a })),
   aim: part(new THREE.SphereGeometry(0.022, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0b0 })) });
 const myHands = { left: newHand('left'), right: newHand('right') };
@@ -2409,6 +2536,8 @@ const pointing = (hand) => V(0, 0, -1).applyQuaternion(hand.quat);
 function tryGrab(hand) {
   let o = nearestObject(hand);
   if (!o && grabFighter(hand)) return;
+  // The edge of a table, unless your hand is right on top of something
+  if ((!o || distanceTo(o, palmOf(hand)) > 0.06) && grabTable(hand)) return;
   o ||= aimedObject(hand.pos, pointing(hand), PULL_REACH, 0.97);
   if (o) take(hand, o);
 }
@@ -2432,6 +2561,7 @@ function grabFighter(hand) {
   return true;
 }
 function letGoFighter(hand) {
+  hand.table = null;
   dropCarried(net.id, hand.side, hand.vel);
   if (!hand.hold) return;
   const { f } = hand.hold;
@@ -2440,7 +2570,8 @@ function letGoFighter(hand) {
   else dropHold(f, 0, hand.side, null, V().copy(hand.vel));
 }
 function updateHolds(hand, dt) {
-  if (hand.hold) { hand.hold.time += dt; const s = hand.hold.f.state; if (s === 'off' || (hand.hold.time > 0.6 && !['held', 'rag', 'down', 'frozen'].includes(s))) hand.hold = null; }
+  liftTable(hand);
+  if (hand.hold) { hand.hold.time += dt; const s = hand.hold.f.state; if (s === 'off' || (hand.hold.time > 0.6 && !['held', 'rag', 'down', 'ko', 'frozen'].includes(s))) hand.hold = null; }
 }
 function letGo(hand, throwVelocity) {
   const o = hand.held;
@@ -2510,8 +2641,10 @@ function checkHits(hand, dt) {
       const stab = axis && i < 2 && direction.dot(axis) > 0.72 && speed > 1.4 && f.id;
       const damage = stab ? w.damage * 1.5 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) : 7 * clamp(speed / 4, 0.5, 1.5);
       const sneaky = fromBehind(f, direction);
+      // Fists and anything without an edge can knock people out
+      const blunt = w?.sharp ? 0 : (hand.held ? w ? 16 + w.damage : 24 : 15 * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
       const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : speed * 0.5;
-      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), flags: w?.sharp && !stab && speed > 3 ? SHARP | (hit.high ? HIGH : 0) : 0 });
+      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 ? SHARP | (hit.high ? HIGH : 0) : 0 });
       if (w?.sharp && f.id && !stab && speed > 2) markCut(f, hit, direction);
       if (w?.sharp && f.id) { spray(hit.point, out, stab ? 10 : 7); sound('slice', hit.point); }
       else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
@@ -2550,7 +2683,7 @@ function kick() {
       const j = f.body.j[J.hip], to = V(j.x - from.x, 0, j.z - from.z), d = to.length();
       if (d > 1.25 || to.divideScalar(d || 1).dot(way) < 0.6) continue;
       landed = true;
-      hurtFighter(f, { dir: way, power: 4.2, damage: 12 * mine().kick, flags: KNOCK });
+      hurtFighter(f, { dir: way, power: 4.2, damage: 12 * mine().kick, blunt: 16, flags: KNOCK });
       burst(V(j.x, Math.max(0.2, j.y), j.z).addScaledVector(way, -0.15), 0xffffff, 10, 2.5);
     }
     if (net.mode === 'client') send({ t: 'shove', p: pack(from), v: pack(way) }); else shoveObjects(from, way);
@@ -2559,6 +2692,7 @@ function kick() {
   }, 170);
 }
 function shoveObjects(from, way) {
+  shoveTables(from, way, 1.05, 4.2);
   for (const o of objects) {
     const to = V(o.pos.x - from.x, 0, o.pos.z - from.z), d = to.length();
     if (!o.heldBy && !o.stuck && o.pos.y < 1 && d < 1.2 && to.divideScalar(d || 1).dot(way) > 0.6) o.vel.addScaledVector(way, 5).add(V(0, 2, 0));
@@ -2846,6 +2980,7 @@ function cast(hand, from, way) {
   } else if (spell === 4) for (const { f, to } of inFront(from, way, 6, 0.86)) hurtFighter(f, { dir: to, power: 1, damage: 4, flags: LIFT });
 }
 function blowObjects(from, way) {
+  shoveTables(from, way, 3.5, 4.4);
   for (const o of objects) {
     const to = V().subVectors(o.pos, from), d = to.length();
     if (!o.heldBy && !o.stuck && d < 4.5 && to.divideScalar(d || 1).dot(way) > 0.75) o.vel.addScaledVector(way, 5).add(V(0, 1.5, 0));
@@ -2948,9 +3083,21 @@ const TYPES = [
   { name: 'Warlord', kind: 'greatsword', health: 340, speed: 1.25, style: 'melee', reach: 1.5, hurt: 1.8, windup: 1.35, poise: 3.4,
     look: { skin: 0x9c6b4c, hair: 0x4a4744, shirt: 0x6e1f22, trousers: 0x2a2224, shoes: 0x2a2224, plate: true, helm: 'crown', beard: 1.2, steel: 0xc29a45, cape: 0x7a1b20, gloves: 0x2a2224, big: 1.2, jaw: 1.4, eyes: 0x8a3b1c } },
 ];
-const kits = TYPES.map(() => []); // finished bodies that nobody is using
+// Every kind comes as a man and a woman. These are the differences for the second version of each
+const OTHERS = [
+  { female: true, hair: 0xc98a3a, braids: true, stubble: false, skin: 0xe6b795, eyes: 0x4d8a5a, big: 0.96 },
+  { female: false, style: 'short', hair: 0x2f2018, beard: 0.35, skin: 0xb27a56, eyes: 0x5a3f24, jaw: 1 },
+  { female: true, beard: 0, braids: true, hair: 0x15100e, skin: 0x7a4c33, eyes: 0x5a3a20, big: 1.0 },
+  { female: true, skin: 0xe2b190, eyes: 0x5f8f6a, hair: 0x2a1712, big: 0.92 },
+  { female: true, beard: 0, style: 'long', hair: 0xb9472a, nose: 0.9, jaw: 0.4, eyes: 0x3f9a7a, shirt: 0x5a2f7d, big: 0.96 },
+  { female: true, braids: true, bare: false, sleeves: 0.03, shirt: 0x7a4a2a, trim: 0xc9a26a, beard: 0, style: 'mohawk', hair: 0xe0b04a, skin: 0xd39a76, jaw: 0.8, big: 1.06 },
+  { female: true, beard: 0, braids: true, hair: 0x8a2f1c, skin: 0xd8a283, jaw: 0.9, nose: 1, eyes: 0x4b7f99, big: 1.12 },
+  { female: true, beard: 0, braids: true, hair: 0xe3dccb, skin: 0xb98260, jaw: 0.7, eyes: 0xb0502a, big: 1.12 },
+];
+// Numbers 0 to 7 are the first version of each kind, and 8 to 15 are the second
+const kits = [...TYPES, ...TYPES].map(() => []); // finished bodies that nobody is using
 function makeKit(n) {
-  const { kind, look, style } = TYPES[n], body = makeCharacter(look, true), kit = { body, shield: null };
+  const k = n % TYPES.length, { kind, look, style } = TYPES[k], body = makeCharacter(n < TYPES.length ? look : { ...look, ...OTHERS[k] }, true), kit = { body, shield: null };
   kit.weapon = weaponModel(kind);
   body.root.add(kit.weapon);
   kit.grip = gripFor(WEAPONS[kind], kind === 'bow' ? 'left' : 'right');
@@ -2961,7 +3108,7 @@ function makeKit(n) {
 function setType(f, n) {
   if (f.typeId === n) return;
   if (f.typeId >= 0) { f.body.root.visible = false; kits[f.typeId].push({ body: f.body, weapon: f.weapon, grip: f.grip, shield: f.shield, shieldGrip: f.shieldGrip }); }
-  const kit = kits[n].pop() || makeKit(n), t = TYPES[n];
+  const kit = kits[n].pop() || makeKit(n), t = TYPES[n % TYPES.length];
   Object.assign(f, kit, { typeId: n, type: t, kind: t.kind, spec: WEAPONS[t.kind], maxHealth: t.health, speed: t.speed });
 }
 // Which kinds turn up in each wave, when the book is set to mixed
@@ -3062,17 +3209,21 @@ function makeFighter(id, type) {
   const f = { id, typeId: -1, type: { name: 'Partner', style: 'melee', reach: 1, hurt: 0, windup: 1, poise: 1.1 }, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
     neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, draw: 0,
-    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0 };
+    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0 };
   if (type < 0) f.body = makeCharacter(PERSON_LOOK, true); else setType(f, type);
   return f;
 }
 const PARTNER_SPOT = V(2.2, 0, -2.8);
 // The training partner, then one of each kind of enemy
 const fighters = [makeFighter(0, -1), ...TYPES.map((_, i) => makeFighter(i + 1, i))];
-const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down'];
+TYPES.forEach((_, i) => kits[i + TYPES.length].push(makeKit(i + TYPES.length))); // the other version of each, ready to go
+const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down', 'ko'];
 const enter = (f, state) => { f.state = state; f.t = 0; };
-const alive = (f) => f.state !== 'off' && f.state !== 'down';
-const floppy = (f) => f.state === 'rag' || f.state === 'down';
+const alive = (f) => f.state !== 'off' && f.state !== 'down' && f.state !== 'ko';
+const floppy = (f) => f.state === 'rag' || f.state === 'down' || f.state === 'ko';
+const SLEEP = 12; // seconds someone stays knocked out in the sandbox
+// How much of a battering they can take. Hits to the head count for more, and it wears off
+const toughness = (f) => 38 + f.maxHealth * 0.33;
 
 function placeFighter(f, x, z, yaw, state) {
   f.pos.set(x, 0, z);
@@ -3082,6 +3233,7 @@ function placeFighter(f, x, z, yaw, state) {
   for (const v of [f.vel, f.lean, f.leanVel, f.headTip, f.headTipVel]) v.set(0, 0, 0);
   f.stagger = f.twist = f.twistVel = f.lift = 0;
   f.holds = [];
+  f.daze = 0;
   f.limbs.fill(0);
   f.armed = !!f.kind;
   f.guard = f.shield ? 60 : 0;
@@ -3105,9 +3257,9 @@ function setTypeSwap(a, b) {
 }
 function spawnEnemies(count) {
   // Use enemies that are not here yet, then ones that are already beaten
-  const all = fighters.filter((f) => f.id), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down')].slice(0, count).map((f) => f.id);
+  const all = fighters.filter((f) => f.id), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
   ready.forEach((id, i) => {
-    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i), along = Math.floor(i / map.gates.length) * 0.9;
+    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i) + (Math.random() < 0.5 ? TYPES.length : 0), along = Math.floor(i / map.gates.length) * 0.9;
     if (f.typeId !== type) {
       // Swap with someone who already is that kind, if they are free
       const same = ready.slice(i + 1).map((n) => fighters[n]).find((o) => o.typeId === type);
@@ -3166,11 +3318,11 @@ function targets() {
 
 // hit = { dir, power, zone, twist, damage, flags }
 function hurtFighter(f, hit) {
-  if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(hit.dir), w: r3(hit.power), z: hit.zone ?? 0, s: r3(hit.twist ?? 0), m: r3(hit.damage), f: hit.flags ?? 0 });
+  if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(hit.dir), w: r3(hit.power), z: hit.zone ?? 0, s: r3(hit.twist ?? 0), m: r3(hit.damage), b: r3(hit.blunt ?? 0), f: hit.flags ?? 0 });
   else applyHit(f, hit);
 }
 function applyHit(f, hit) {
-  let { dir, power, zone = 0, twist = 0, damage, flags = 0 } = hit;
+  let { dir, power, zone = 0, twist = 0, damage, blunt = 0, flags = 0 } = hit;
   if (f.state === 'off') return;
   if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
   // A shield stops hits from the front, but not kicks, legs or anything from behind
@@ -3203,7 +3355,11 @@ function applyHit(f, hit) {
     f.stagger = Math.min(1.3, f.stagger + 0.45 + side * 0.25);
   }
   const speed = V().copy(push).multiplyScalar(1 + p * 0.75);
+  // Enough blunt hits knock them out cold
+  if (blunt && !wasDead) f.daze += blunt * (zone === 1 ? 2.2 : zone > 1 ? 0.4 : 0.8);
+  const asleep = blunt > 0 && !wasDead && f.state !== 'ko' && f.daze >= toughness(f);
   if (!f.id) { // the training partner never gets badly hurt
+    if (asleep) { knockCold(f, speed); return; }
     if (flags & (KNOCK | LIFT)) goLimp(f, 'rag', speed, flags & LIFT ? 2.4 : 0);
     else if (flags & FREEZE && !floppy(f)) enter(f, 'frozen');
     return;
@@ -3218,6 +3374,7 @@ function applyHit(f, hit) {
       if (zone > 3 && !wasDead) beaten = true; // cannot stand any more
     }
   }
+  if (asleep || (beaten && blunt && !(flags & SHARP) && !(f.body.cut & CUT.head))) { if (f.state !== 'ko') knockCold(f, speed); return; }
   if (beaten) {
     dropWeapon(f, push);
     goLimp(f, 'down', speed, flags & LIFT ? 1.6 : 0);
@@ -3238,8 +3395,16 @@ function dropShield(f, push = V()) {
 }
 // Something everyone in the room should see and hear
 function effect(kind, at) {
-  if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
+  if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'cold') { burst(V().copy(at).add(V(0, 0.15, 0)), 0xffe14d, 12, 1.5); sound('cold', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
   if (net.mode === 'host') tellAll({ t: 'fx', k: kind, p: pack(at) });
+}
+function knockCold(f, speed) {
+  goLimp(f, 'rag', speed);
+  enter(f, 'ko');
+  f.health = Math.max(f.health, 12);
+  f.daze = 0;
+  burst(V().copy(f.headPos).add(V(0, 0.2, 0)), 0xffe14d, 14, 1.6);
+  effect('cold', V().copy(f.headPos));
 }
 function parried(f) {
   if (!['windup', 'swing', 'recover', 'walk'].includes(f.state)) return;
@@ -3364,8 +3529,14 @@ function updateFighter(f, dt) {
   if (floppy(f)) {
     if (boss) {
       stepRagdoll(f, dt / 2); stepRagdoll(f, dt / 2);
-      if (f.lift > 0 || f.holds.length) f.t = Math.min(f.t, 1);
+      if (f.lift > 0 || (f.holds.length && f.state !== 'ko')) f.t = Math.min(f.t, 1);
       if (f.state === 'down' && f.t > 14) { removeFighter(f); return; }
+      if (f.state === 'ko') {
+        // In waves they are out of the fight. In the sandbox they wake up again
+        if (f.id && !rules.sandbox) { if (f.t > 16) { removeFighter(f); return; } }
+        else if (f.t > SLEEP) { f.health = Math.max(f.health, f.maxHealth * 0.5); enter(f, 'rag'); }
+        if (Math.random() < dt * 5) { const a = f.time * 4; f.time += 0.3; addSpark(V().copy(f.headPos).add(V(Math.sin(a) * 0.2, 0.2, Math.cos(a) * 0.2)), V(0, 0.25, 0), new THREE.Color(0xffe14d), 0.7, 0); }
+      }
       if (f.state === 'rag' && f.t > 1.7 && f.flop[J.hip].length() < 0.6) {
         // Get back up, facing the way the chest points
         const chest = V(0, 0, -1).applyQuaternion(torsoFromJoints(f.body.j)), head = V().subVectors(f.headPos, f.body.j[J.hip]);
@@ -3382,7 +3553,7 @@ function updateFighter(f, dt) {
     if (floppy(f)) {
       f.neck.copy(f.body.j[J.neck]); f.headPos.copy(f.body.j[J.head]);
       poseRagdoll(f.body, dt);
-      const c = f.state === 'down' ? 0.3 : 0.9;
+      const c = f.state === 'rag' || f.weapon?.visible ? 0.9 : 0.3;
       for (const side of SIDES) curlFingers(f.body.arms[side].hand, [c, c, f.weapon ? c : 0.2, c, c], dt);
       if (f.weapon?.visible) {
         const hand = f.body.arms[main].hand;
@@ -3394,7 +3565,7 @@ function updateFighter(f, dt) {
         f.shield.quaternion.copy(hand.quaternion).multiply(f.shieldGrip.turn);
         f.shield.position.copy(f.shieldGrip.offset).applyQuaternion(hand.quaternion).add(hand.position);
       }
-      blinkEyes(f.body, f.state === 'down');
+      setEyes(f.body, f.state === 'down' ? 'x' : f.state === 'ko' ? 'swirl' : 'open', f.t);
       f.body.mouth.scale.set(1.1, 0.5, 0.5);
       return;
     }
@@ -3406,6 +3577,7 @@ function updateFighter(f, dt) {
   }
   if (f.state === 'frozen') return;
   f.time += dt;
+  f.daze = Math.max(0, f.daze - 5 * dt);
 
   if (boss) {
     if (f.state === 'getup' && f.t > 0.75) { enter(f, f.id ? 'walk' : 'idle'); f.wait = 0.4; }
@@ -3531,7 +3703,7 @@ function objectsHitFighters(dt) {
       const into = -out.dot(o.vel), speed = o.vel.length();
       if (into > 1.5) {
         const direction = V().copy(o.vel).normalize();
-        applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
+        applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), blunt: sharp ? 0 : into * (o.weapon ? 7 : o.half.length() > 0.2 ? 6 : 4), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
         if (sharp && f.id) { spray(hit.point, out, 8); sound('slice', hit.point); } else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
         // Sharp weapons thrown hard enough stick in
         if (sharp && speed > 5 && f.id && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
@@ -3740,6 +3912,7 @@ function updatePlayer(dt) {
   poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw), yaw: myYaw, headQuat, hands: myHands }, dt);
   if (inVR || viewMode === 0) { me.head.scale.setScalar(0.0001); me.neck.scale.setScalar(0.0001); }
   me.mouth.scale.set(1.2, 0.001, 0.6);
+  setEyes(me, knockedOut > 0 ? 'x' : performance.now() % 4300 < 120 ? 'shut' : 'open');
 
   updateGear(dt);
   const left = myHands.left, full = Math.max(0.01, myHealth / 100);
@@ -3790,6 +3963,7 @@ function addFriend(id, name) {
 // Changes what a friend is wearing when they pick a class
 function setFriendClass(f, n) {
   if (n === f.cls || !CLASSES[n]) return;
+  f.doll = null;
   f.cls = n;
   scene.remove(f.body.root);
   f.body = makeCharacter({ ...lookOf(n), ...(n ? {} : { shirt: FRIEND_SHIRTS[f.id % FRIEND_SHIRTS.length] }) }, true);
@@ -3832,6 +4006,7 @@ function sendUpdate() {
     for (const h of [myHands.left.held, myHands.right.held, ...Object.values(holsters).map((x) => x.held)]) { if (h) o.push([h.id, ...pack(h.pos), ...pack(h.mesh.quaternion)]); }
     const s = SIDES.flatMap((side) => myHands[side].stab?.pull ? [[side === 'left' ? 0 : 1, ...pack(myHands[side].stab.pull)]] : []);
     sendTo(net.host, { t: 'p', p: myPose(), o, s });
+    for (const side of SIDES) { const h = myHands[side].table; if (h?.angle !== undefined) sendTo(net.host, { t: 'lift', i: flipTables.indexOf(h.t), a: r3(h.angle), d: h.dir }); }
   } else if (net.mode === 'host' && net.conns.size) {
     const p = [[0, ...myPose()]];
     for (const f of friends.values()) if (f.goal) {
@@ -3839,7 +4014,7 @@ function sendUpdate() {
       p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls]);
     }
     tellAll({
-      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type],
+      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
       e: fighters.map((f) => f.state === 'off' ? [0] : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
@@ -3876,7 +4051,7 @@ function hostHears(id, m) {
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
-    if (d && numbers([m.w, m.s, m.m, m.z, m.f], 5) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), flags: m.f & 63 }); sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
+    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 63 }); sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
   else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
@@ -3886,6 +4061,7 @@ function hostHears(id, m) {
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
   else if (m.t === 'rule') useRule(m.a);
   else if (m.t === 'stop') stopTime();
+  else if (m.t === 'lift' && flipTables[m.i] && Number.isFinite(m.a)) { const t = flipTables[m.i]; t.lift = clamp(m.a, 0, TIPPED); t.lifted = 0.25; if (t.angle < 0.05) t.dir = m.d < 0 ? -1 : 1; }
   else if (m.t === 'shove') { const p = vec(m.p), v = vec(m.v); if (p && v) shoveObjects(p, v.normalize()); }
   else if (m.t === 'wave' && mapNumber > 0) { gongSwing = 1; sound('gong', GONG); gongRung(); }
   else if (m.t === 'reset') resetObjects();
@@ -3933,6 +4109,7 @@ function clientHears(m) {
         goToStart();
       }
     }
+    if (Array.isArray(m.tb)) m.tb.forEach((x, i) => { const t = flipTables[i]; if (t && numbers(x, 2)) { t.target = clamp(x[0], 0, TIPPED); t.dir = x[1] < 0 ? -1 : 1; } });
     if (numbers(m.w, 6)) {
       travel = m.w[3]; stopped = m.w[4]; stopRest = m.w[5];
       if (waveOn && !m.w[1]) sound('win');
@@ -3955,8 +4132,8 @@ function clientHears(m) {
       const state = STATES[x[0]] || 'off';
       if (state === 'off') { for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
       if (!numbers(x, 15)) return;
-      if (i && x[14] !== f.typeId && TYPES[x[14]]) { setType(f, x[14]); f.state = 'off'; }
-      const limp = state === 'rag' || state === 'down';
+      if (i && x[14] !== f.typeId && kits[x[14]]) { setType(f, x[14]); f.state = 'off'; }
+      const limp = ['rag', 'down', 'ko'].includes(state);
       if (limp && !numbers(x, 60)) return;
       if (f.state === 'off') { f.body.cut = 0; f.armed = !!f.kind; f.body.blend = 0; f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
       if (state !== f.state || Math.abs(f.t - x[1]) > 0.2) f.t = x[1];
@@ -4084,7 +4261,21 @@ function updateNet(dt) {
     for (const p of ['head', 'left', 'right']) { f.now[p].pos.lerp(g[p].pos, k); f.now[p].quat.slerp(g[p].quat, k); }
     f.yaw += Math.atan2(Math.sin(g.yaw - f.yaw), Math.cos(g.yaw - f.yaw)) * k;
     f.eye.copy(f.now.head.pos);
-    f.body.root.visible = f.health > 0;
+    f.body.root.visible = true;
+    // Friends who are beaten fall over with X eyes until they come back
+    if (f.health <= 0) {
+      if (!f.doll) {
+        f.doll = { id: 0, body: f.body, flop: Array.from({ length: 15 }, () => V((Math.random() - 0.5) * 1.5, 0.5, (Math.random() - 0.5) * 1.5)), holds: [], lift: 0, pos: V(), neck: V(), headPos: V() };
+        for (const p of f.body.j) if (!p.lengthSq()) p.copy(f.now.head.pos);
+      }
+      stepRagdoll(f.doll, dt / 2); stepRagdoll(f.doll, dt / 2);
+      poseRagdoll(f.body, dt);
+      setEyes(f.body, 'x');
+      f.tag.position.copy(f.body.head.position).add(V(0, 0.35, 0));
+      continue;
+    }
+    if (f.doll) { f.doll = null; f.body.feet.left.ready = f.body.feet.right.ready = false; f.body.lastHip = null; }
+    blinkEyes(f.body, performance.now() % 3900 < 120);
     poseCharacter(f.body, { ...bodyFromHead(f.now.head.pos, f.now.head.quat, f.yaw), yaw: f.yaw, headQuat: f.now.head.quat, hands: f.now }, dt);
     for (const side of SIDES) { const c = g.fists[side] ? 0.9 : 0.2; curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt); }
     f.tag.position.copy(f.body.head.position).add(V(0, 0.3, 0));
@@ -4371,6 +4562,7 @@ function update(dt) {
   if (net.mode !== 'client') updateWaves(world);
   checkEnemyBlades();
   updateShots(world);
+  updateTables(world);
   followStuck();
   updateWounds();
   updateBolts(world);
