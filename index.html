@@ -99,7 +99,7 @@ const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const PERSON_LOOK  = { skin: 0xe8b48c, hair: 0x6e3a1e, shirt: 0xc46a34, trousers: 0x4d5b48, shoes: 0x3d2f27, trim: 0xe9d9b4, sleeves: 0.3, eyes: 0x3f7f8a, jaw: 0.8 };
-const GAME_VERSION = 10;     // everyone in a room needs the same version
+const GAME_VERSION = 11;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -2918,7 +2918,7 @@ const KNOCK = 1, FREEZE = 2, LIFT = 4, SHOCK = 8, SHARP = 16, HIGH = 32; // high
 const SPELLS = [
   { name: 'Fire', about: ['Exploding ball', 'of flame'], color: 0xff8a2a, css: '#ff8a2a' }, { name: 'Gust', about: ['Knocks people', 'over'], color: 0xd6f6ff, css: '#bfeaf7' }, { name: 'Lightning', about: ['Jumps between', 'three enemies'], color: 0xffee58, css: '#f2d83b' },
   { name: 'Frost', about: ['Freezes one', 'enemy solid'], color: 0x58b8ff, css: '#58b8ff' }, { name: 'Lift', about: ['Throws people', 'into the air'], color: 0xb06cff, css: '#b06cff' }, { name: 'Heal', about: ['Heals you and', 'nearby friends'], color: 0x5fe07a, css: '#5fd077' }, { name: 'Time stop', about: ['Freezes all', 'but you'], color: 0xffe08a, css: '#d9a62e' },
-  { name: 'Laser', about: ['Burns holes for', 'five seconds'], color: 0xff2f68, css: '#ff5c86' },
+  { name: 'Laser', about: ['Fires for as long', 'as you hold it'], color: 0xff2f68, css: '#ff5c86' },
 ];
 let spell = 0, healRest = 0;
 // In VR each hand has its own spell. On a phone or computer there is just one
@@ -2991,9 +2991,7 @@ function cast(hand, from, way, spell = hand.spell) {
     return;
   }
   if (spell === 7) { // see the laser part
-    if (laserRest > 0 || lasers.length) { buzz(hand, 0.2, 200); return; }
-    laserRest = LASER.time + LASER_REST / mine().charge;
-    startLaser(LASER, hand);
+    if (!laserOn(hand)) startLaser(LASER, hand);
     return;
   }
   let end = V().copy(from).addScaledVector(way, 7);
@@ -3191,7 +3189,7 @@ const COMBOS = [
   { from: [3, 7], name: 'Freeze ray', kind: 'beam', time: 5, big: 0.9, first: 14, hot: 12, flags: FREEZE, rest: 13, about: 'Freezes everyone it touches' },
   { from: [4, 7], name: 'Lift beam', kind: 'beam', time: 4, big: 0.9, first: 16, hot: 14, flags: LIFT, rest: 12, about: 'Throws up everyone it touches' },
   { from: [5, 7], name: 'Healing beam', kind: 'beam', time: 5, big: 1, first: 22, hot: 28, flags: 0, heal: 14, rest: 14, about: 'Heals you while it burns someone' },
-  { from: [6, 7], name: 'Endless laser', kind: 'beam', time: 10, big: 1, first: 26, hot: 45, flags: 0, rest: 22, about: 'A laser that lasts ten seconds' },
+  { from: [6, 7], name: 'Time laser', kind: 'beam', time: 6, big: 1, first: 26, hot: 45, flags: 0, stop: true, rest: 20, about: 'Stops time while it fires' },
   // The same spell in both hands makes a mega version
   { from: [0, 0], name: 'Mega fire', kind: 'ball', r: 2.8, speed: 9, hit: 70, flags: KNOCK, rest: 5, about: 'A giant fireball' },
   { from: [1, 1], name: 'Mega gust', kind: 'ring', r: 6, hit: 10, flags: KNOCK, rest: 5, about: 'Blows everyone away' },
@@ -3234,6 +3232,7 @@ function updateFusion(dt) {
     // Both spells are ready and close together
     if (left.charge >= 1 && right.charge >= 1 && on(left) && on(right) && orbSpot(left).distanceTo(orbSpot(right)) < 0.17) {
       const n = comboOf(left.spell, right.spell);
+      lasers.length = 0; // a laser that is already firing gets mixed in
       fusion = { n, grow: 0, at: orbSpot(left).lerp(orbSpot(right), 0.5), left: 0, resting: comboRest[n] };
       drawFusionLabel(COMBOS[n], comboRest[n]);
       sound('fuse', fusion.at);
@@ -3300,7 +3299,7 @@ function castCombo(n, from, way) {
   }
   comboRest[n] = c.rest / mine().charge;
   for (const h of hands) buzz(h, 1, 180);
-  if (c.kind === 'beam') { startLaser(c, null, n); return; }
+  if (c.kind === 'beam') { if (c.stop) stopTime(); startLaser(c, null, n); return; }
   const end = c.kind === 'zone' || c.kind === 'meteor' ? floorSpot(from, way) : c.kind === 'step' ? stepSpot(way, c.r) : V().copy(from).addScaledVector(way, 6);
   if (c.kind === 'chain') { chain(c, from, way, n); return; }
   showCombo(n, from, way, true, end);
@@ -3450,15 +3449,16 @@ function updateCombos(dt, real) {
 
 // ===== LASER, AND THE HOLES IT MAKES =====
 // big: size of the hole, first: damage when it goes in, hot: damage per second after that
-const LASER = { name: 'Laser', from: [7, 7], time: 5, big: 1, first: 26, hot: 45, flags: 0 };
-const LASER_REST = 7, LASER_REACH = 14;
+const LASER = { name: 'Laser', from: [7, 7], time: Infinity, big: 1, first: 26, hot: 45, flags: 0 };
+const LASER_REACH = 14;
 const PIERCE = 64; // goes straight through shields
 const lasers = [], friendBeams = new Map();
-let laserRest = 0;
 const laserOn = (hand) => lasers.some((l) => !l.hand || l.hand === hand);
 function startLaser(c, hand, combo = -1) { // no hand means it comes from between both hands
-  lasers.push({ c, hand, combo, life: c.time, total: c.time, seen: new Map(), send: 0, hum: 0, boom: 0.2 });
+  lasers.push({ c, hand, combo, life: c.time, age: 0, seen: new Map(), send: 0, hum: 0, boom: 0.2 });
 }
+
+const laserHeld = (hand) => renderer.xr.isPresenting ? hand.trigger > 0.5 && hand.spell === 7 : castHeld || keys.has('KeyQ');
 
 // ----- Drawing beams: a white core inside a coloured glow -----
 const beamShape = new THREE.CylinderGeometry(1, 1, 1, 10), beamBall = new THREE.SphereGeometry(1, 12, 8);
@@ -3492,13 +3492,14 @@ function beamEnd(from, way) {
 const beamWays = (c, way) => !c.fan ? [way] : Array.from({ length: c.fan }, (_, i) => V().copy(way).applyQuaternion(Q().setFromAxisAngle(UP, (i - (c.fan - 1) / 2) * 0.17)));
 
 function updateLasers(dt) {
-  laserRest = Math.max(0, laserRest - dt);
   beamsUsed = 0;
   for (const b of beams) for (const k in b) b[k].visible = false;
   for (let i = lasers.length - 1; i >= 0; i--) {
     const l = lasers[i], { c, hand } = l, both = [myHands.left, myHands.right];
-    l.life -= dt;
-    if (l.life <= 0 || knockedOut > 0 || (hand ? !canCast(hand) : both.some((h) => !canCast(h)))) { lasers.splice(i, 1); continue; }
+    l.life -= dt; l.age += dt;
+    // The plain laser goes on until you let go of the trigger (or the Cast button)
+    if (c === LASER && !laserHeld(hand)) l.life = Math.min(l.life, 0.12);
+    if (l.life <= 0 || knockedOut > 0 || (hand ? !canCast(hand) || hand.hold : both.some((h) => !canCast(h)))) { lasers.splice(i, 1); continue; }
     // Follow the hand
     let way = hand ? pointing(hand) : pointing(both[0]).add(pointing(both[1]));
     if (way.lengthSq() < 0.2) way.set(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(Q()));
@@ -3511,7 +3512,7 @@ function updateLasers(dt) {
       way.copy(eyePos).addScaledVector(look, near).sub(from).normalize();
     }
     from.addScaledVector(way, 0.1);
-    const fade = Math.min(1, l.life / 0.15, (l.total - l.life) / 0.08 + 0.2);
+    const fade = Math.min(1, l.life / 0.15, l.age / 0.08 + 0.2);
     l.hum -= dt; l.send -= dt; l.boom -= dt;
     if (l.hum <= 0) { l.hum = 0.22; sound('laser', from); for (const h of hand ? [hand] : both) buzz(h, 0.35, 120); }
     for (const s of l.seen.values()) { s.since += dt; s.tick -= dt; }
@@ -4464,13 +4465,16 @@ function updateSpellHand(hand, trigger, dt) {
   const orb = hand.orb;
   hand.trigger = trigger;
   if (trigger <= 0.5) hand.spent = false;
-  if (laserOn(hand)) { hand.charge = 0; hand.spent = trigger > 0.5; orb.visible = hand.badge.visible = false; return; }
+  if (laserOn(hand)) { // while it fires, that hand still counts as charged, so you can mix it
+    const own = lasers.some((l) => l.hand === hand) && laserHeld(hand);
+    hand.charge = own && trigger > 0.5 ? 1 : 0; hand.spent = !own && trigger > 0.5; orb.visible = hand.badge.visible = false; return; }
   if (fusion) { orb.visible = hand.badge.visible = false; return; } // see updateFusion
   if (trigger > 0.5 && !hand.spent && !hand.reading && !hand.hold && canCast(hand) && (!hand.wasGripping || hand.held) && knockedOut <= 0) hand.charge = Math.min(1, hand.charge + dt / 0.55 * mine().charge);
   else if (hand.charge > 0) {
     if (hand.charge >= 1 && trigger <= 0.5 && canCast(hand) && knockedOut <= 0) cast(hand, spellSpot(hand).addScaledVector(pointing(hand), 0.12), pointing(hand));
     hand.charge = 0;
   }
+  if (hand.spell === 7 && hand.charge >= 1 && !fusion) startLaser(LASER, hand); // no need to let go
   orb.visible = hand.charge > 0.05;
   hand.badge.visible = orb.visible;
   if (orb.visible && hand.spell === 7) readyHoles();
@@ -4963,8 +4967,8 @@ function screenAttack() {
   if (hand.attack <= 0) hand.attack = 1;
 }
 function screenCast() {
-  if (renderer.xr.isPresenting || knockedOut > 0 || castRest > 0) return;
-  castRest = 0.7 / mine().charge;
+  if (renderer.xr.isPresenting || knockedOut > 0 || (castRest > 0 && !holdsLaser())) return;
+  if (!holdsLaser()) castRest = 0.7 / mine().charge;
   const look = camera.getWorldDirection(V());
   if (mixed !== null) { castCombo(mixed, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look); return; }
   cast(myHands.left, V().copy(eyePos).addScaledVector(look, 0.5).add(V(0, -0.12, 0)), look);
@@ -5062,7 +5066,13 @@ on('shorter', () => changeHeight(-0.05));
 on('taller', () => changeHeight(0.05));
 on('grab', screenGrab);
 on('attack', screenAttack);
-on('cast', screenCast);
+// The laser fires for as long as you hold the button. Other spells go off with a tap
+let castHeld = false;
+const holdsLaser = () => spell === 7 && mixed === null;
+$('cast').addEventListener('pointerdown', (e) => { if (holdsLaser()) { castHeld = true; try { $('cast').setPointerCapture(e.pointerId); } catch {} screenCast(); } });
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) $('cast').addEventListener(end, () => { castHeld = false; });
+$('cast').addEventListener('contextmenu', (e) => e.preventDefault());
+on('cast', () => { if (!holdsLaser()) screenCast(); });
 if (/^#[A-Z0-9]{5}$/i.test(location.hash)) {
   $('code').value = location.hash.slice(1).toUpperCase();
   $('status').textContent = 'You have been invited! Pick a username, then press Join.';
@@ -5078,7 +5088,7 @@ addEventListener('keydown', (e) => {
   KEYS[e.code]?.();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); castHeld = false; });
 
 const canvas = renderer.domElement;
 const touchStick = { id: null, startX: 0, startY: 0, x: 0, y: 0 };
