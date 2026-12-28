@@ -48,6 +48,8 @@
   <button id="grab">Grab</button>
   <button id="attack">Attack</button>
   <button id="kick">Kick</button>
+  <button id="jump">Jump</button>
+  <button id="stow">Holster</button>
   <button id="cast">Cast</button>
   <button id="spell" aria-label="Choose a spell">Fire</button>
   <button id="vr" class="main" disabled>Checking for VR…</button>
@@ -98,7 +100,9 @@ const ENEMY_DAMAGE = 14;    // health lost per hit. You have 100
 const MAX_PLAYERS  = 4;
 const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers: 0x3a3430, shoes: 0x5a3d28, eyes: 0x5a3a1e, stubble: true };
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
-const GAME_VERSION = 16;     // everyone in a room needs the same version
+const RUN_SPEED    = 1.9;   // how many times faster running is
+const JUMP_SPEED   = 3.9;   // how hard you jump off the ground, in metres per second
+const GAME_VERSION = 17;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -399,26 +403,24 @@ const WEAPONS = {
 // Builds a shape with crisp edges from a stack of outlines, like a forged blade.
 // Each outline is a list of [x, y, z] corners, and color(ring, corner) shades each face
 function forge(rings, color) {
-  const P = [], N = [], C = [], I = [], a = V(), b = V(), c = V(), n = V(), mid = V(), face = V();
-  const tri = (p, q, r, col, centre) => {
-    a.set(...p); b.set(...q); c.set(...r);
-    n.crossVectors(V().subVectors(b, a), V().subVectors(c, a));
-    if (n.lengthSq() < 1e-14) return;
-    n.normalize();
-    face.copy(a).add(b).add(c).multiplyScalar(1 / 3).sub(centre);
-    const list = n.dot(face) < 0 ? [a, c, b] : [a, b, c];
-    if (n.dot(face) < 0) n.multiplyScalar(-1);
-    for (const v of list) { I.push(P.length / 3); P.push(v.x, v.y, v.z); N.push(n.x, n.y, n.z); C.push(col.r, col.g, col.b); }
-  };
-  const centreOf = (ring) => ring.reduce((m, p) => m.add(V(...p)), V()).multiplyScalar(1 / ring.length);
+  const P = [], N = [], C = [], I = [], a = V(), b = V(), c = V(), n = V(), tris = [];
+  let size = 0;
+  // Every triangle goes round the same way, and if that turns out to be inside out they are all turned over together
+  const tri = (p, q, r, col) => { tris.push([p, q, r, col]); size += p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]); };
   for (let i = 0; i < rings.length - 1; i++) {
     const r = rings[i], q = rings[i + 1], m = r.length;
-    mid.copy(centreOf(r)).add(centreOf(q)).multiplyScalar(0.5);
-    for (let k = 0; k < m; k++) { const col = color(i, k), l = (k + 1) % m; tri(r[k], r[l], q[k], col, mid); tri(r[l], q[l], q[k], col, mid); }
+    for (let k = 0; k < m; k++) { const col = color(i, k), l = (k + 1) % m; tri(r[k], r[l], q[k], col); tri(r[l], q[l], q[k], col); }
   }
-  for (const [ring, i] of [[rings[0], 0], [rings[rings.length - 1], rings.length - 2]]) { // close the ends
-    mid.copy(centreOf(rings[i])).add(centreOf(rings[i + 1])).multiplyScalar(0.5);
-    for (let k = 1; k < ring.length - 1; k++) tri(ring[0], ring[k], ring[k + 1], color(i, 0), mid);
+  const first = rings[0], last = rings[rings.length - 1]; // close the ends
+  for (let k = 1; k < first.length - 1; k++) tri(first[0], first[k + 1], first[k], color(0, 0));
+  for (let k = 1; k < last.length - 1; k++) tri(last[0], last[k], last[k + 1], color(rings.length - 2, 0));
+  for (let [p, q, r, col] of tris) {
+    if (size < 0) [q, r] = [r, q];
+    a.set(...p); b.set(...q); c.set(...r);
+    n.crossVectors(V().subVectors(b, a), V().subVectors(c, a));
+    if (n.lengthSq() < 1e-14) continue;
+    n.normalize();
+    for (const v of [a, b, c]) { I.push(P.length / 3); P.push(v.x, v.y, v.z); N.push(n.x, n.y, n.z); C.push(col.r, col.g, col.b); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
@@ -521,7 +523,7 @@ function weaponModel(kind) {
     ballOf(0.019, GOLD, 0, -0.515, 0);
     add(wrapShape(-0.497, -0.335, 0.0122, 0x2a2430));
     guard(-0.318, 0.075, 0.006, 0.012, GOLD);
-    add(sculpt([[-0.33, 0.052], [-0.318, 0.05], [-0.3, 0.043], [-0.285, 0.028], [-0.278, 0.008]], { n: 22, tint: (p, c, t) => c.copy(tone(GOLD, 0.8 + 0.3 * Math.abs(Math.sin(t * 6)))) })); // cup that covers your hand
+    add(sculpt([[-0.284, 0.004], [-0.291, 0.025], [-0.303, 0.039], [-0.318, 0.046], [-0.329, 0.049], [-0.33, 0.052], [-0.318, 0.05], [-0.3, 0.043], [-0.285, 0.028], [-0.278, 0.008]], { n: 22, tint: (p, c, t) => c.copy(tone(GOLD, 0.8 + 0.3 * Math.abs(Math.sin(t * 6)))) })); // cup that covers your hand
     for (let i = 0; i < 9; i++) { const a = i / 8 * Math.PI, b = add(ball(0.0058), 0, -0.412 - Math.cos(a) * 0.092, -0.012 - Math.sin(a) * 0.042); b.material = paint(GOLD); } // knuckle bow
     add(bladeShape([[-0.29, 0.011, 0.0055], [-0.2, 0.0105, 0.0052], [0.1, 0.0085, 0.0042], [0.4, 0.006, 0.0032], [0.5, 0.0035, 0.0022], [0.53, 0.0005, 0.0005]], [-0.26, 0.05]));
   } else if (kind === 'battleaxe') {
@@ -589,7 +591,7 @@ function weaponModel(kind) {
     // Round shield: planks, a painted cross, an iron rim, rivets and a boss
     const planks = 7, R = 0.288;
     for (let i = 0; i < planks; i++) {
-      const x0 = -R + i * 2 * R / planks, x1 = x0 + 2 * R / planks - 0.0025, rings = [];
+      const x0 = -R + i * 2 * R / planks, x1 = x0 + 2 * R / planks, rings = [];
       for (let k = 0; k <= 8; k++) { const x = x0 + (x1 - x0) * k / 8, h = Math.sqrt(Math.max(0.0004, R * R - x * x)), dome = 0.018 * (1 - (x * x) / (R * R)); rings.push([[x, dome * 0.4 - 0.009, -h], [x, dome * 0.4 + 0.006, -h], [x, dome + 0.011, 0], [x, dome * 0.4 + 0.006, h], [x, dome * 0.4 - 0.009, h], [x, dome - 0.004, 0]]); }
       const cross = Math.abs((x0 + x1) / 2) < 0.05;
       add(forge(rings, (r, k) => tone(cross && k < 4 && k > 0 ? 0xa03326 : 0x8a5c36, 0.88 + ((i * 3 + r) % 4) * 0.05)));
@@ -626,7 +628,8 @@ const net = { mode: 'solo', id: 0, code: '', peer: null, host: null, conns: new 
 // ===== CHARACTER MODEL: used for you, your friends and the enemies =====
 const UPPER_ARM = 0.28, FOREARM = 0.26, THIGH = 0.45, SHIN = 0.43, ANKLE = 0.08, SPINE = 0.51;
 // Every character has 15 joints. Ragdolls, grabbing and hits all use them.
-const J = { head: 0, neck: 1, hip: 2, shL: 3, shR: 4, elL: 5, elR: 6, haL: 7, haR: 8, hpL: 9, hpR: 10, knL: 11, knR: 12, anL: 13, anR: 14 };
+const J = { head: 0, neck: 1, hip: 2, shL: 3, shR: 4, elL: 5, elR: 6, haL: 7, haR: 8, hpL: 9, hpR: 10, knL: 11, knR: 12, anL: 13, anR: 14, belly: 15, waist: 16 }; // the last two are only used when someone is in two halves
+const JOINTS = 17;
 const jointOf = (name, side) => J[name + (side === 'left' ? 'L' : 'R')];
 let detail = 1; // lower for other people, so the headset keeps up
 const capsule = (r, length) => new THREE.CapsuleGeometry(r, length, detail ? 5 : 1, detail ? 12 : 6);
@@ -1039,14 +1042,14 @@ function softParts(look, c) {
         if (d > sleeve) { p.z -= (p.z < 0 ? 0.006 : 0.004) * bump(0, d, 0, p.z < 0 ? 0.16 : 0.12, 1, 0.05); }
       },
       tint: (p, col) => { const d = sy - p.y; col.copy(d < sleeve - 0.02 ? shirt : d < sleeve ? trim : skin); if (d > sleeve && d > 0.27 && d < 0.3 && p.z > 0) col.multiplyScalar(0.88); if (look.warpaint && look.bare && Math.abs(d - 0.12) < 0.012) col.set(look.warpaint); } });
-    list.push({ geometry: armGeometry, weigh: (p) => { const d = sy - p.y, top = 1 - ease(-0.03, 0.055, d), low = ease(0.235, 0.325, d); return [[c.torso, top], [arm.upper, (1 - top) * (1 - low)], [arm.lower, low]]; } });
+    list.push({ limb: { kind: s < 0 ? 1 : 2, top: sy, x: sx }, geometry: armGeometry, weigh: (p) => { const d = sy - p.y, top = 1 - ease(-0.03, 0.055, d), low = ease(0.235, 0.325, d); return [[c.torso, top], [arm.upper, (1 - top) * (1 - low)], [arm.lower, low]]; } });
 
     const boots = look.boots ?? 0.62;
     const legRows = down([[-0.05, 0.03, 0.04, 0, -0.01], [-0.035, 0.068, 0.08, 0, -0.004], [0.01, 0.083, 0.095], [0.07, 0.086, 0.093], [0.15, 0.08, 0.085, -0.004], [0.25, 0.069, 0.073, -0.005], [0.35, 0.058, 0.061, -0.002], [0.43, 0.053, 0.056, -0.003], [0.48, 0.052, 0.055, 0.001], [0.55, 0.054, 0.059, 0.009], [0.63, 0.053, 0.057, 0.008], [0.72, 0.048, 0.05, 0.004], [0.81, 0.044, 0.046, 0.001], [0.87, 0.042, 0.046], [0.885, 0.01, 0.012]], hx, hy);
     const legGeometry = sculpt(legRows, { n, rows: detail ? 34 : 19,
       move(p, t) { const d = hy - p.y, boot = d > boots, wear = boot ? 0.009 + 0.005 * bump(0, d, 0, boots, 1, 0.022) : 0.003 + 0.0025 * Math.sin(p.y * 80 + t * 2) * (bump(0, d, 0, 0.46, 1, 0.07) + bump(0, d, 0, 0.03, 1, 0.05)); p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear; },
       tint: (p, col) => { const d = hy - p.y; col.copy(d > boots - 0.005 ? shoes : trousers); if (d > boots - 0.005 && d < boots + 0.022) col.multiplyScalar(0.7); else col.multiplyScalar(0.94 + 0.08 * Math.sin(p.y * 80)); } });
-    list.push({ geometry: legGeometry, weigh: (p) => { const d = hy - p.y, top = 1 - ease(-0.03, 0.1, d), low = ease(0.395, 0.505, d); return [[c.torso, top], [leg.upper, (1 - top) * (1 - low)], [leg.lower, low]]; } });
+    list.push({ limb: { kind: s < 0 ? 3 : 4, top: hy, x: hx }, geometry: legGeometry, weigh: (p) => { const d = hy - p.y, top = 1 - ease(-0.03, 0.1, d), low = ease(0.395, 0.505, d); return [[c.torso, top], [leg.upper, (1 - top) * (1 - low)], [leg.lower, low]]; } });
   }
   // Tunic skirt or robe, which swings with the legs
   const skirt = look.skirt ?? 0.2;
@@ -1060,7 +1063,7 @@ function softParts(look, c) {
   }
   if (look.cape) {
     const color = new THREE.Color(look.cape);
-    list.push({ both: true, geometry: sculpt(Array.from({ length: 16 }, (_, i) => { const k = 1 - i / 15; return [0.47 - k * 1.05, 0.15 + k * 0.1, 0.018 + k * 0.022, 0.118 + k * 0.1]; }), { n: 30, move: (p, t) => { p.z += 0.014 * Math.sin(p.x * 42) * clamp((0.4 - p.y), 0, 1) - Math.abs(p.x) * Math.max(0, 0.45 - (0.47 - p.y) * 0.4); }, tint: (p, col) => col.copy(color).multiplyScalar(0.85 + 0.17 * Math.sin(p.x * 42)) }),
+    list.push({ both: true, limb: { kind: 6 }, geometry: sculpt(Array.from({ length: 16 }, (_, i) => { const k = 1 - i / 15; return [0.47 - k * 1.05, 0.15 + k * 0.1, 0.018 + k * 0.022, 0.118 + k * 0.1]; }), { n: 30, move: (p, t) => { p.z += 0.014 * Math.sin(p.x * 42) * clamp((0.4 - p.y), 0, 1) - Math.abs(p.x) * Math.max(0, 0.45 - (0.47 - p.y) * 0.4); }, tint: (p, col) => col.copy(color).multiplyScalar(0.85 + 0.17 * Math.sin(p.x * 42)) }),
       weigh: (p) => { const down = ease(0.05, 0.6, -p.y) * 0.6, r = ease(-0.1, 0.1, p.x); return [[c.torso, 1 - down], [c.legs.left.upper, down * (1 - r)], [c.legs.right.upper, down * r]]; } });
   }
   return list;
@@ -1084,12 +1087,13 @@ function makeCharacter(plainLook, simple = false) {
   const group = (...list) => { const g = new THREE.Group(); for (const [geo, mat] of list) part(geo, mat, g); return bake(g); };
   const steel = look.steel ?? 0x9aa3ac;
   const m = { skin: paint(look.skin), hair: paint(look.hair), shirt: paint(look.shirt), trousers: paint(look.trousers), shoes: paint(look.shoes), trim: paint(look.trim ?? 0xe3d3b0), leather: paint(0x4a3222), gold: paint(0xd0a344), steel: paint(steel), dark: paint(new THREE.Color(steel).multiplyScalar(0.55)), bone: paint(0xe6dcc4), red: paint(0x8f1518) };
-  const c = { root, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: 15 }, () => V()), cut: 0, stumps: [], blend: 0, saved: null, torsoTurn: Q(), build: new Map() };
+  const c = { root, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: JOINTS }, () => V()), cut: 0, cuts: [], keep: [99, 99, 99, 99], ripped: false, ripAt: 0, pelvisTurn: Q(), stumps: [], blend: 0, saved: null, torsoTurn: Q(), build: new Map() };
   const big = look.big ?? 1;
 
   c.torso = add(makeTorso(look, m, c));
   c.build.set(c.torso, [V(), Q()]);
   c.pelvis = add(new THREE.Group());
+  c.build.set(c.pelvis, [V(), Q()]); // moves with the body, until it is cut in half
   c.neck = add(new THREE.Mesh(sculpt([[-0.115, 0.068, 0.062], [-0.08, 0.053, 0.053], [-0.03, 0.047, 0.05], [0.04, 0.046, 0.051], [0.1, 0.048, 0.054]].map(([y, a, b]) => [y, a * (look.female ? 0.86 : big), b * (look.female ? 0.88 : big)]), { n: 22, rows: 9, color: look.skin, move: (p) => { if (p.z < 0) p.z -= 0.005 * bump(p.x, p.y, 0, 0.0, 0.01, 0.014) * (look.female ? 0 : 1); } }), m.skin));
 
   c.head = add(new THREE.Group()); // centred between the ears, face pointing along -Z
@@ -1098,7 +1102,7 @@ function makeCharacter(plainLook, simple = false) {
   c.mouth = add(new THREE.Mesh(ball(0.0105), paint(0x4a1a18)), c.head);
   c.mouth.position.set(0, -0.0672, -0.0835);
 
-  const pieces = {}; // what falls off if a limb is cut
+  const pieces = {}; // what a loose head looks like
   for (const side of SIDES) {
     const s = sign[side], hand = add(simple ? makeSimpleHand(side, m.skin, look.gloves ? paint(look.gloves) : null) : makeHand(side, m.skin, null));
     const lower = [[loft([[-0.06, 0.044 * big], [-0.055, 0.0595 * big], [0.0, 0.0585 * big], [0.075, 0.0475 * big], [0.08, 0.034]]), look.plate ? m.steel : m.leather]];
@@ -1119,16 +1123,6 @@ function makeCharacter(plainLook, simple = false) {
     const [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
     c.build.set(c.arms[side].upper, [V(sx, sy - UPPER_ARM / 2, 0), Q().copy(FLIP)]); c.build.set(c.arms[side].lower, [V(sx, sy - UPPER_ARM - FOREARM / 2, 0), Q().copy(FLIP)]);
     c.build.set(c.legs[side].upper, [V(hx, hy - THIGH / 2, 0), Q().copy(FLIP)]); c.build.set(c.legs[side].lower, [V(hx, hy - THIGH - SHIN / 2, 0), Q().copy(FLIP)]);
-    if (simple && side === 'right') {
-      const loose = (rows, tint, extras, capAt, capSize) => { const g = new THREE.Group(); part(sculpt(rows, { n: 14, rows: 12, tint }), m.skin, g); for (const [mesh, y, turn] of extras) { const x = new THREE.Mesh(mesh.geometry, mesh.material); x.position.y = y; if (turn) x.rotation.x = turn; g.add(x); } part(ball(capSize), m.red, g).position.y = capAt; return bake(g); };
-      const cloth = new THREE.Color(look.bare || (look.sleeves ?? 0.5) < 0.4 ? look.skin : look.shirt), pants = new THREE.Color(look.trousers), leather = new THREE.Color(look.shoes);
-      pieces.arm = loose([[-0.135, 0.03], [-0.12, 0.041], [-0.06, 0.042], [0.04, 0.034], [0.12, 0.026], [0.14, 0.012]], (p, col) => col.copy(cloth), [...(c.arms[side].lower.geometry ? [[c.arms[side].lower, 0]] : []), [hand.userData.open, 0.175, Math.PI / 2]], -0.128, 0.034);
-      pieces.leg = loose([[-0.215, 0.04], [-0.2, 0.054], [-0.1, 0.058], [0.02, 0.052], [0.14, 0.045], [0.21, 0.044], [0.225, 0.015]], (p, col) => col.copy(p.y < -0.05 ? pants : leather), [...(c.legs[side].lower.geometry ? [[c.legs[side].lower, 0]] : []), [c.legs[side].shoe, 0.215, Math.PI]], -0.206, 0.046);
-      // Whole arms and legs, and the top half alone for when the rest is already gone
-      const top = (rows, tint, lower, gap, capAt, size) => [lower, null].map((x) => loose(rows, tint, x ? [[x, gap]] : [], capAt, size));
-      [pieces.armWhole, pieces.armTop] = top([[-0.15, 0.03], [-0.13, 0.052], [-0.05, 0.053], [0.05, 0.047], [0.13, 0.041], [0.15, 0.015]], (p, col) => col.copy(new THREE.Color(look.bare ? look.skin : look.shirt)), pieces.arm, 0.27, -0.142, 0.043);
-      [pieces.legWhole, pieces.legTop] = top([[-0.23, 0.05], [-0.21, 0.083], [-0.08, 0.084], [0.08, 0.068], [0.2, 0.057], [0.23, 0.02]], (p, col) => col.copy(pants), pieces.leg, 0.44, -0.222, 0.066);
-    }
   }
   if (simple) {
     const g = new THREE.Group();
@@ -1138,8 +1132,8 @@ function makeCharacter(plainLook, simple = false) {
     pieces.head = bake(g);
   }
   c.pieces = pieces;
-  // Red caps, only shown where something is missing: head, left arm, right arm, left leg, right leg
-  for (const size of [0.046, 0.041, 0.041, 0.055, 0.055]) { const s = add(new THREE.Mesh(ball(size), m.red)); s.scale.setScalar(0.0001); c.stumps.push(s); }
+  // A red cap for the neck, only shown when the head is missing
+  { const s = add(new THREE.Mesh(ball(0.046), m.red)); s.scale.setScalar(0.0001); c.stumps.push(s); }
   joinCharacter(c, softParts(look, c));
   blinkEyes(c, false);
   c.shadow = makeShadow(0.3, root);
@@ -1149,47 +1143,56 @@ function makeCharacter(plainLook, simple = false) {
 
 // Turns all the body parts into one single shape that bends, which is much faster to draw
 function joinCharacter(c, soft) {
-  const bones = [], undo = [], P = [], N = [], C = [], I = [], SI = [], SW = [];
+  const bones = [], undo = [], P = [], N = [], C = [], I = [], SI = [], SW = [], K = [], S = [], T = [], soft01 = [], rigid = [], unbuild = [];
+  // K: which part each corner belongs to (0 body, 1-4 arms and legs, 5 head, 6 cape). S: how far along it is, and to the side
+  const place = new Map([[c.torso, [0, 0]]]);
+  SIDES.forEach((side, i) => {
+    const arm = c.arms[side], leg = c.legs[side];
+    for (const [part, kind, at, fixed] of [[arm.shoulder, 1 + i, -1, true], [arm.elbow, 1 + i, UPPER_ARM], [arm.lower, 1 + i, UPPER_ARM + FOREARM / 2], [arm.hand, 1 + i, 9, true], [leg.knee, 3 + i, THIGH], [leg.lower, 3 + i, THIGH + SHIN / 2], [leg.shoe, 3 + i, 9, true]]) place.set(part, [kind, at, fixed]);
+  });
+  const placeOf = (o) => { let nested = false; for (; o && o !== c.root; o = o.parent) { const p = place.get(o); if (p) return [...p.slice(0, 2), p[2] || nested]; nested = true; } return [5, 0, true]; };
   const still = () => new THREE.Matrix4();
   (function walk(o) {
     for (const child of o.children) {
       if (child.geometry) {
         const { position, normal, color } = child.geometry.attributes, start = P.length / 3, col = child.material.color, count = position.array.length / 3;
+        const [kind, along = 0, fixed] = placeOf(child);
+        for (let i = 0; i < position.array.length; i += 3) { K.push(kind); T.push(0); soft01.push(0); fixed ? S.push(along, 0, 0) : S.push(along + position.array[i + 1], position.array[i], position.array[i + 2]); }
         for (const v of position.array) P.push(v);
         for (const v of normal.array) N.push(v);
         if (color) for (const v of color.array) C.push(v);
         for (let i = 0; i < count; i++) { if (!color) C.push(col.r, col.g, col.b); SI.push(bones.length, 0, 0, 0); SW.push(1, 0, 0, 0); }
         for (const i of child.geometry.index.array) I.push(start + i);
         child.visible = false; // drawn as part of the joined shape instead
-        bones.push(child); undo.push(still());
+        bones.push(child); undo.push(still()); unbuild.push(null); rigid.push(1);
       }
       walk(child);
     }
   })(c.root);
   // Soft parts follow up to four body parts at once, so elbows and knees bend smoothly
   const number = new Map(), p = V();
-  for (const [bone, [pos, quat]] of c.build) { number.set(bone, bones.length); bones.push(bone); undo.push(new THREE.Matrix4().compose(pos, quat, V(1, 1, 1)).invert()); }
-  for (const { geometry, weigh, both } of soft) {
+  for (const [bone, [pos, quat]] of c.build) { number.set(bone, bones.length); bones.push(bone); undo.push(new THREE.Matrix4().compose(pos, quat, V(1, 1, 1)).invert()); unbuild.push({ pos, turn: Q().copy(quat).invert() }); rigid.push(0); }
+  for (const { geometry, weigh, both, limb } of soft) {
     const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array, col = geometry.attributes.color.array;
     for (const inside of both ? [false, true] : [false]) { // cloth can be seen from both sides
       const start = P.length / 3;
       for (let i = 0; i < pos.length; i += 3) {
         p.set(pos[i], pos[i + 1], pos[i + 2]);
-        const w = weigh(p), flip = inside ? -1 : 1, dim = inside ? 0.6 : 1;
-        P.push(p.x, p.y, p.z); N.push(nor[i] * flip, nor[i + 1] * flip, nor[i + 2] * flip); C.push(col[i] * dim, col[i + 1] * dim, col[i + 2] * dim);
+        const w = weigh(p), flip = inside ? -1 : 1, dim = inside ? 0.6 : 1, out = both && !inside ? 0.0015 : 0; // a tiny gap, so the two sides never fight
+        P.push(p.x + nor[i] * out, p.y + nor[i + 1] * out, p.z + nor[i + 2] * out);
+        K.push(limb ? limb.kind : 0); T.push(both ? 1 : 0); soft01.push(1);
+        if (limb?.top !== undefined) S.push(limb.top - p.y, limb.x - p.x, p.z); else S.push(p.y, p.x, p.z);
+        N.push(nor[i] * flip, nor[i + 1] * flip, nor[i + 2] * flip); C.push(col[i] * dim, col[i + 1] * dim, col[i + 2] * dim);
         for (let k = 0; k < 4; k++) { SI.push(w[k] ? number.get(w[k][0]) : 0); SW.push(w[k] ? w[k][1] : 0); }
       }
       const x = geometry.index.array;
       for (let i = 0; i < x.length; i += 3) inside ? I.push(start + x[i], start + x[i + 2], start + x[i + 1]) : I.push(start + x[i], start + x[i + 1], start + x[i + 2]);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3));
-  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
-  g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(SI), 4));
-  g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(SW), 4));
-  g.setIndex(I);
+  const data = { P: new Float32Array(P), N: new Float32Array(N), C: new Float32Array(C), SI: new Uint16Array(SI), SW: new Float32Array(SW), K: new Uint8Array(K), S: new Float32Array(S), T: new Uint8Array(T), soft: new Uint8Array(soft01), rigid, I: new Uint32Array(I) };
+  const g = shapeFrom(data);
+  c.whole = { geometry: g, data }; c.data = data; c.bones = bones; c.unbuild = unbuild;
+  c.joined = { torso: [number.get(c.torso), bones.indexOf(c.torso)], pelvis: number.get(c.pelvis), legL: number.get(c.legs.left.upper), legR: number.get(c.legs.right.upper) };
   c.skin = new THREE.SkinnedMesh(g, toon({ vertexColors: true }));
   c.skin.frustumCulled = false;
   c.root.add(c.skin);
@@ -1228,7 +1231,7 @@ const DOWN = V(0, -1, 0);
 const yawTurn = (yaw) => new THREE.Quaternion().setFromAxisAngle(UP, yaw);
 
 // Feet stay planted, then step to catch up when the body moves away from them
-function updateFeet(c, hip, yaw, dt) {
+function updateFeet(c, hip, yaw, dt, ground = 0) {
   const q = yawTurn(yaw);
   if (!c.lastHip) c.lastHip = V().copy(hip);
   const v = V().subVectors(hip, c.lastHip).divideScalar(Math.max(dt, 0.001));
@@ -1237,6 +1240,12 @@ function updateFeet(c, hip, yaw, dt) {
   if (v.length() > 8) v.set(0, 0, 0);
   c.vel.lerp(v, 1 - Math.exp(-15 * dt));
   const goals = {}, errors = {};
+  if (ground > 0.03) { // in the air: legs tucked under you
+    c.airborne = true;
+    for (const side of SIDES) { const p = c.feet[side]; p.t = 1; p.yaw = yaw; p.ready = true; p.pos.set(sign[side] * 0.1, 0, side === 'left' ? 0.1 : 0.22).applyQuaternion(q); p.pos.x += hip.x; p.pos.z += hip.z; p.pos.y = side === 'left' ? 0.05 : 0.13; }
+    return;
+  }
+  if (c.airborne) { c.airborne = false; for (const side of SIDES) c.feet[side].pos.y = 0; }
   for (const side of SIDES) {
     const f = c.feet[side];
     const g = goals[side] = V(sign[side] * 0.1, 0, 0).applyQuaternion(q);
@@ -1262,27 +1271,27 @@ function updateFeet(c, hip, yaw, dt) {
 }
 
 // Works out where the hips and neck are from where someone's eyes are
-function bodyFromHead(eye, headQuat, yaw) {
+function bodyFromHead(eye, headQuat, yaw, ground = 0) {
   const turn = yawTurn(yaw);
   const headPos = V(0, -0.02, 0.09).applyQuaternion(headQuat).add(eye);
   const neck = V(0, -0.145, 0.02).applyQuaternion(turn).add(headPos);
-  const hip = V(neck.x, clamp(eye.y * 0.58, 0.25, 1.4), neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
-  if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2, neck.y - 0.3);
-  return { headPos, neck, hip };
+  const hip = V(neck.x, clamp((eye.y - ground) * 0.58, 0.25, 1.4) + ground, neck.z).add(V(0, 0, 0.03).applyQuaternion(turn));
+  if (neck.y - hip.y < 0.3) hip.y = Math.max(0.2 + ground, neck.y - 0.3);
+  return { headPos, neck, hip, ground };
 }
 
 // Lower arms and legs, and then whole ones from the shoulder or hip
-const CUT = { head: 1, armL: 2, armR: 4, legL: 8, legR: 16, shoulderL: 32, shoulderR: 64, hipL: 128, hipR: 256 };
+const CUT = { head: 1, armL: 2, armR: 4, legL: 8, legR: 16, shoulderL: 32, shoulderR: 64, hipL: 128, hipR: 256, half: 512 };
 const mainParts = (c) => [c.torso, c.neck, c.head, ...SIDES.flatMap((s) => [...Object.values(c.arms[s]), ...Object.values(c.legs[s])])];
 // Puts all the parts in place once the joints are known
 function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
   const j = c.j, hip = j[J.hip], neck = j[J.neck];
   c.torsoTurn.copy(torso);
-  const limbStart = Q().copy(torso).multiply(FLIP);
+  const limbStart = Q().copy(torso).multiply(FLIP), legStart = c.ripped ? Q().copy(c.pelvisTurn).multiply(FLIP) : limbStart;
   c.torso.position.copy(hip); c.torso.quaternion.copy(torso);
   c.torso.scale.set(1, clamp(hip.distanceTo(neck) / SPINE, 0.4, 1.8), 1);
-  c.pelvis.position.copy(hip);
-  aimLimb(c.neck, V().lerpVectors(hip, neck, 0.95), j[J.head], 0.2, torso);
+  if (c.ripped) { c.torso.position.copy(neck).addScaledVector(V(0, 1, 0).applyQuaternion(torso), -SPINE); c.torso.scale.set(1, 1, 1); }
+  aimLimb(c.neck, V().lerpVectors(c.torso.position, neck, 0.95), j[J.head], 0.2, torso);
   c.head.position.copy(j[J.head]); c.head.quaternion.copy(headQuat);
   c.head.scale.setScalar(HEAD_SIZE);
   c.head.position.add(d3.set(0, 0.02, -0.004).applyQuaternion(headQuat));
@@ -1296,7 +1305,7 @@ function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
     arm.hand.position.copy(handSpots[side]); arm.hand.quaternion.copy(handQuats[side]);
     arm.hand.scale.setScalar(HAND_SIZE);
     leg.knee.position.copy(at('kn'));
-    aimLimb(leg.upper, at('hp'), at('kn'), THIGH, limbStart);
+    aimLimb(leg.upper, at('hp'), at('kn'), THIGH, legStart);
     aimLimb(leg.lower, at('kn'), at('an'), SHIN, leg.upper.quaternion);
     leg.knee.quaternion.copy(leg.upper.quaternion).slerp(leg.lower.quaternion, 0.5);
     leg.shoe.position.copy(at('an')); leg.shoe.quaternion.copy(shoeQuats[side]);
@@ -1304,40 +1313,29 @@ function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
   }
   // Smoothly join up with the last ragdoll position when getting up
   if (c.blend > 0 && c.saved) {
-    c.blend = Math.max(0, c.blend - dt / 0.7);
+    c.blend = Math.max(0, c.blend - dt / (c.blendTime || 0.7));
     const k = c.blend * c.blend * (3 - 2 * c.blend);
     mainParts(c).forEach((b, i) => { b.position.lerp(c.saved[i].p, k); b.quaternion.slerp(c.saved[i].q, k); });
   }
-  // Hide what is missing
-  const cut = c.cut, none = 0.0001;
-  const caps = [[CUT.head, j[J.neck], j[J.head]], [CUT.armL, j[J.elL], j[J.haL]], [CUT.armR, j[J.elR], j[J.haR]], [CUT.legL, j[J.knL], j[J.anL]], [CUT.legR, j[J.knR], j[J.anR]]];
-  caps.forEach(([bit, from, to], i) => {
-    const s = c.stumps[i];
-    s.scale.setScalar(cut & bit ? 1 : none);
-    const whole = i && cut & (bit * 16); // the whole limb is gone, so the cap goes at the shoulder or hip
-    if (whole) { s.position.copy(j[[0, J.shL, J.shR, J.hpL, J.hpR][i]]).addScaledVector(DOWN, i < 3 ? 0.02 : 0.05); s.scale.setScalar(1.12); }
-    else if (cut & bit) s.position.copy(from).addScaledVector(V().subVectors(to, from).normalize(), i ? 0.012 : 0.05);
-  });
-  if (cut & CUT.head) { c.head.scale.setScalar(none); c.neck.scale.setScalar(none); }
-  for (const side of SIDES) {
-    if (cut & (side === 'left' ? CUT.armL : CUT.armR)) { c.arms[side].lower.position.copy(j[jointOf('el', side)]); c.arms[side].lower.scale.setScalar(none); c.arms[side].hand.scale.setScalar(none); }
-    if (cut & (side === 'left' ? CUT.shoulderL : CUT.shoulderR)) for (const b of ['upper', 'lower', 'elbow', 'shoulder']) { c.arms[side][b].position.copy(j[jointOf('sh', side)]); c.arms[side][b].scale.setScalar(none); }
-    else if (cut) { c.arms[side].elbow.scale.setScalar(1); c.arms[side].shoulder.scale.setScalar(1); }
-    if (cut & (side === 'left' ? CUT.hipL : CUT.hipR)) for (const b of ['upper', 'lower', 'knee', 'shoe']) { c.legs[side][b].position.copy(j[jointOf('hp', side)]); c.legs[side][b].scale.setScalar(none); }
-    else if (cut) c.legs[side].knee.scale.setScalar(1);
-    if (cut & (side === 'left' ? CUT.legL : CUT.legR)) { c.legs[side].lower.position.copy(j[jointOf('kn', side)]); c.legs[side].lower.scale.setScalar(none); c.legs[side].shoe.scale.setScalar(none); }
-  }
-  c.shadow.position.set(hip.x, 0.006, hip.z);
+  c.pelvis.position.copy(c.ripped ? hip : c.torso.position); c.pelvis.quaternion.copy(c.ripped ? c.pelvisTurn : c.torso.quaternion); c.pelvis.scale.copy(c.torso.scale);
+  if (!c.ripped) { j[J.belly].lerpVectors(hip, neck, 0.4); j[J.waist].copy(j[J.belly]); }
+  const noHead = c.cut & CUT.head, cap = c.stumps[0];
+  cap.scale.setScalar(noHead ? 1 : 0.0001);
+  cap.position.copy(neck).addScaledVector(V().subVectors(j[J.head], neck).normalize(), 0.05);
+  if (noHead) { c.head.scale.setScalar(0.0001); c.neck.scale.setScalar(0.0001); }
+  c.shadow.position.set(hip.x, 0.006 + (c.under || 0), hip.z);
 }
-function saveForBlend(c) {
+function saveForBlend(c, time = 0.7) {
+  c.blendTime = time;
   c.saved = mainParts(c).map((b) => ({ p: V().copy(b.position), q: Q().copy(b.quaternion) }));
   c.blend = 1;
 }
 
 // Poses someone who is standing. hands = { left: {pos, quat}, right: {pos, quat} }
-function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands }, dt) {
+function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands, ground = 0, soles }, dt) {
   const turn = yawTurn(yaw), j = c.j;
-  updateFeet(c, hip, yaw, dt);
+  if (soles) { for (const side of SIDES) Object.assign(c.feet[side], { t: 1, yaw, ready: true }).pos.copy(soles[side].pos); c.lastHip = null; }
+  else updateFeet(c, hip, yaw, dt, ground);
   const torso = Q().setFromUnitVectors(UP, V().subVectors(neck, hip).normalize()).multiply(turn);
   j[J.hip].copy(hip); j[J.neck].copy(neck); j[J.head].copy(headPos);
   c.kick = Math.max(0, c.kick - dt / 0.5);
@@ -1349,8 +1347,10 @@ function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands }, dt) {
     j[jointOf('el', side)].copy(findJoint(shoulder, wrist, UPPER_ARM, FOREARM, V(s * 0.55, -1, 0.45).applyQuaternion(turn)));
     quats[side] = target.quat; spots[side] = target.pos;
     const hipJoint = j[jointOf('hp', side)].set(s * 0.085, -0.02, 0).applyQuaternion(torso).add(hip);
-    const ankle = j[jointOf('an', side)].set(foot.pos.x, foot.pos.y + ANKLE, foot.pos.z);
+    const ankle = j[jointOf('an', side)].set(foot.pos.x, foot.pos.y + ANKLE + ground, foot.pos.z);
     shoes[side] = yawTurn(foot.yaw);
+    if (soles) shoes[side].multiply(Q().setFromAxisAngle(V(1, 0, 0), soles[side].tip));
+    else if (ground > 0.03) shoes[side].multiply(Q().setFromAxisAngle(V(1, 0, 0), -0.5));
     if (side === 'right' && c.kick > 0) {
       // Kick: knee up, leg out, and back down
       const t = 1 - c.kick, out = Math.sin(clamp((t - 0.12) / 0.5, 0, 1) * Math.PI), up = Math.sin(t * Math.PI);
@@ -1361,18 +1361,18 @@ function poseCharacter(c, { hip, neck, yaw, headPos, headQuat, hands }, dt) {
   }
   assemble(c, torso, headQuat, quats, spots, shoes, dt);
 }
-// Which way the chest faces, worked out from the joints
-function torsoFromJoints(j) {
-  const up = V().subVectors(j[J.neck], j[J.hip]).normalize();
+// Turns an up direction and a right direction into a rotation
+function uprightTurn(up, right) {
   const q = Q().setFromUnitVectors(UP, up), base = V(1, 0, 0).applyQuaternion(q);
-  const right = V().subVectors(j[J.shR], j[J.shL]);
   right.addScaledVector(up, -right.dot(up)).normalize();
-  const angle = Math.atan2(V().crossVectors(base, right).dot(up), base.dot(right));
-  return q.premultiply(Q().setFromAxisAngle(up, angle));
+  return q.premultiply(Q().setFromAxisAngle(up, Math.atan2(V().crossVectors(base, right).dot(up), base.dot(right))));
 }
+// Which way the chest faces, worked out from the joints
+const torsoFromJoints = (j, ripped = false) => uprightTurn(V().subVectors(j[J.neck], j[ripped ? J.belly : J.hip]).normalize(), V().subVectors(j[J.shR], j[J.shL]));
 // Poses someone who is floppy
 function poseRagdoll(c, dt) {
-  const j = c.j, torso = torsoFromJoints(j), up = UP.clone().applyQuaternion(torso), down = V().copy(up).multiplyScalar(-1);
+  if (c.ripped) c.pelvisTurn.copy(uprightTurn(V().subVectors(c.j[J.waist], c.j[J.hip]).normalize(), V().subVectors(c.j[J.hpR], c.j[J.hpL])));
+  const j = c.j, torso = torsoFromJoints(j, c.ripped), up = UP.clone().applyQuaternion(torso), down = V().copy(up).multiplyScalar(-1);
   const way = (a, b) => V().subVectors(j[b], j[a]).normalize();
   const headQuat = Q().setFromUnitVectors(up, way(J.neck, J.head)).multiply(torso);
   const quats = {}, spots = {}, shoes = {};
@@ -1381,6 +1381,7 @@ function poseRagdoll(c, dt) {
     quats[side] = Q().setFromUnitVectors(V(0, 0, -1), arm);
     spots[side] = V().copy(j[jointOf('ha', side)]).addScaledVector(arm, 0.045);
     shoes[side] = Q().setFromUnitVectors(down, way(jointOf('kn', side), jointOf('an', side))).multiply(torso);
+    if (c.ripped) shoes[side] = Q().setFromUnitVectors(V(0, -1, 0).applyQuaternion(c.pelvisTurn), way(jointOf('kn', side), jointOf('an', side))).multiply(c.pelvisTurn);
     c.feet[side].ready = false;
   }
   c.lastHip = null;
@@ -1827,8 +1828,10 @@ function showMap(n) {
 }
 
 // Pushes a circle (someone's body) out of solid things, and keeps it inside the map
-function keepOutOfTables(p, r) {
+// feet: how high up you are. You can stand on anything that is lower than that
+function keepOutOfTables(p, r, feet = 0) {
   for (const t of tables) {
+    if (feet > 0 && feet > t.height - 0.12) continue;
     const dx = p.x - t.x, dz = p.z - t.z;
     const ox = t.hx + r - Math.abs(dx), oz = t.hz + r - Math.abs(dz);
     if (ox <= 0 || oz <= 0) continue;
@@ -2044,10 +2047,10 @@ addMug(4.45, 0.91, 3.3, 0x6f8fa3);
 addBall(0.9, 0.13, -2.6, 0.13, 0xb5442f, 0.75);
 addBox(-1.2, 0.18, -3, 0.36, 0.36, 0.36, 0x8a6238);
 
-function resetObjects() {
+function resetObjects(keep = false) { // keep: what people are carrying stays with them
   resetTables();
   for (const o of objects) {
-    if (o.gear !== undefined && o.holder !== null) continue; // someone is using it
+    if ((o.gear !== undefined || keep) && o.holder !== null) continue; // someone is using it
     if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
     o.holder = null; o.grace = 0; o.stuck = null;
     o.pos.copy(o.start);
@@ -2317,7 +2320,7 @@ function goToMap(n) {
   for (const side of SIDES) letGo(myHands[side], V());
   showMap(n);
   dummy.state = 'off'; dummy.back = 0.4;
-  resetObjects();
+  resetObjects(true);
   goToStart();
   refreshButtons();
   if (n > 0 && !rules.sandbox) nextWave = 6;
@@ -2368,8 +2371,8 @@ const STICKS = [];
   }
   add('knL', 'knR', 0.13, 1, true); add('anL', 'anR', 0.12, 1, true); add('head', 'hip', 0.54, 1, true);
 }
-const JOINT_SIZE = [0.11, 0.08, 0.11, 0.08, 0.08, 0.05, 0.05, 0.045, 0.045, 0.09, 0.09, 0.06, 0.06, 0.06, 0.06];
-const oldSpots = Array.from({ length: 15 }, () => V());
+const JOINT_SIZE = [0.11, 0.08, 0.11, 0.08, 0.08, 0.05, 0.05, 0.045, 0.045, 0.09, 0.09, 0.06, 0.06, 0.06, 0.06, 0.1, 0.1];
+const oldSpots = Array.from({ length: JOINTS }, () => V());
 
 function goLimp(f, state, push, lift = 0) {
   const already = floppy(f);
@@ -2383,17 +2386,18 @@ function goLimp(f, state, push, lift = 0) {
   if (f.state !== 'down' && !(f.state === 'ko' && state === 'rag')) enter(f, state);
 }
 function stepRagdoll(f, dt) {
-  const p = f.body.j, v = f.flop, cut = f.body.cut;
+  const p = f.body.j, v = f.flop;
   f.lift = Math.max(0, f.lift - dt);
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < JOINTS; i++) {
     oldSpots[i].copy(p[i]);
     if (f.lift > 0) { v[i].y += ((p[J.hip].y < 1.9 ? 1.1 : -0.1) - v[i].y) * Math.min(1, dt * 4); v[i].x *= 1 - dt; v[i].z *= 1 - dt; }
     else v[i].y -= GRAVITY * dt;
     p[i].addScaledVector(v[i], dt);
   }
-  const gone = (i) => (cut & CUT.head && i === 0) || (cut & CUT.armL && i === 7) || (cut & CUT.armR && i === 8) || (cut & CUT.legL && i === 13) || (cut & CUT.legR && i === 14) || (cut & CUT.shoulderL && i === 5) || (cut & CUT.shoulderR && i === 6) || (cut & CUT.hipL && i === 11) || (cut & CUT.hipR && i === 12);
+  const ripped = f.body.ripped, sticks = ripped ? f.body.sticks : STICKS;
+  const gone = (i) => partGone(f, i);
   for (let turn = 0; turn < 6; turn++) {
-    for (const s of STICKS) {
+    for (const s of sticks) {
       const a = p[s.a], b = p[s.b];
       const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.001;
       if (s.onlyMin && d > s.length) continue;
@@ -2410,7 +2414,7 @@ function stepRagdoll(f, dt) {
       }
       p[h.part].lerp(target, 0.9);
     }
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < JOINTS; i++) {
       const r = gone(i) ? 0.02 : JOINT_SIZE[i], q = p[i];
       if (q.y < r) q.y = r;
       q.x = clamp(q.x, -ARENA + r, ARENA - r); q.z = clamp(q.z, -ARENA + r, ARENA - r);
@@ -2423,7 +2427,8 @@ function stepRagdoll(f, dt) {
       }
     }
   }
-  for (let i = 0; i < 15; i++) {
+  if (!ripped) for (const i of [J.belly, J.waist]) { p[i].lerpVectors(p[J.hip], p[J.neck], 0.4); oldSpots[i].copy(p[i]); }
+  for (let i = 0; i < JOINTS; i++) {
     v[i].subVectors(p[i], oldSpots[i]).divideScalar(dt);
     const speed = v[i].length();
     if (speed > 9) v[i].multiplyScalar(9 / speed);
@@ -2488,14 +2493,14 @@ const CUT_LIMIT = { body: 0.15, head: 0.08, limb: 0.065 }; // sideways distance 
 
 // What comes off when you pull too hard on each joint (see LIMBS)
 const TEAR = { [J.head]: 1, [J.neck]: 1, [J.shL]: 6, [J.elL]: 6, [J.haL]: 2, [J.shR]: 7, [J.elR]: 7, [J.haR]: 3, [J.knL]: 8, [J.anL]: 4, [J.knR]: 9, [J.anR]: 5, [J.hpL]: 8, [J.hpR]: 9 };
+const TOP_HALF = [J.neck, J.shL, J.shR, J.belly], LOW_HALF = [J.hip, J.hpL, J.hpR]; // hold one of each and pull to rip someone in half
 // Takes a body part off, and works out if they can carry on without it
-function sever(f, zone, push) {
+function sever(f, zone, push, cut) {
   const limb = LIMBS[zone];
-  if (!f.id || !limb || f.body.cut & limb.bit) return;
-  cutOff(f, zone, push);
+  if (!f.id || !limb || f.state === 'off' || !cutOff(f, zone, push, cut)) return;
   if (f.state === 'down') return;
   f.health -= 45;
-  if (zone === 1 || limb.piece === 'leg' || f.health <= 0) { dropWeapon(f, push); goLimp(f, 'down', push); enter(f, 'down'); }
+  if (zone === 1 || zone === HALF || limb.piece === 'leg' || f.health <= 0) { dropWeapon(f, push); goLimp(f, 'down', push); enter(f, 'down'); }
   else if (!floppy(f)) { enter(f, 'stunned'); f.wait = 1; f.stagger = 1; }
 }
 // Called while someone floppy is being pulled about. Too much stretch and it rips
@@ -2506,23 +2511,31 @@ function checkStretch(f, dt) {
   const limit = STRETCH_TIME * (pulls.length > 1 ? 1 : 4);
   for (const h of pulls) { h.strain = h.gap > STRETCH ? (h.strain || 0) + dt : 0; if (h.strain > limit) ripped = true; }
   if (!ripped) return;
+  // One hand on the chest and the other on the hips: the middle gives way
+  const top = pulls.find((h) => TOP_HALF.includes(h.part)), low = pulls.find((h) => LOW_HALF.includes(h.part));
+  if (top && low && f.id && !f.body.ripped) {
+    for (const h of pulls) h.strain = 0;
+    sever(f, HALF, V().subVectors(holdTarget(top, f.body.j[top.part]), f.body.j[J.hip]).normalize(), [0.12 + Math.random() * 0.14, Math.random() * 0.4 - 0.2, 0]);
+    return;
+  }
   // The weakest part goes first: arms and legs before heads
-  const zones = pulls.map((h) => ({ h, zone: TEAR[h.part] })).filter((x) => x.zone && !(f.body.cut & LIMBS[x.zone].bit)).sort((x, y) => (x.zone === 1) - (y.zone === 1) || y.h.strain - x.h.strain);
+  const zones = pulls.map((h) => ({ h, zone: TEAR[h.part] })).filter((x) => x.zone && !partGone(f, x.h.part) && !(x.zone === 1 && f.body.cut & CUT.head)).sort((x, y) => (x.zone === 1) - (y.zone === 1) || y.h.strain - x.h.strain);
   for (const h of pulls) h.strain = 0;
   if (!f.id || !zones.length) { f.holds = f.holds.filter((x) => x !== pulls[pulls.length - 1]); return; } // slips out of your hand
   const { h, zone } = zones[0];
-  sever(f, zone, V().subVectors(holdTarget(h, f.body.j[h.part]), f.body.j[J.neck]).normalize());
+  // It gives way somewhere between the shoulder or hip and your hand
+  const held = PART_AT[h.part]?.[1] ?? 0;
+  sever(f, zone, V().subVectors(holdTarget(h, f.body.j[h.part]), f.body.j[J.neck]).normalize(), zone === 1 ? null : [held * (0.35 + Math.random() * 0.5), Math.random() * 0.4 - 0.2, Math.random() * 0.4 - 0.2]);
   f.holds = f.holds.filter((x) => !partGone(f, x.part));
 }
-const partGone = (f, part) => LIMBS.some((l) => l && f.body.cut & l.bit && (l.to === part || l.also === part));
 
 // ----- A blade that is stuck in someone -----
 // It can slide in and out the way it points. Push it sideways and it cuts, until it comes out of the side.
 function startStab(hand, f, hit) {
-  const o = hand.held, back = Q().copy(f.body.torsoTurn).invert(), j = f.body.j;
+  const o = hand.held, j = f.body.j;
   const parts = hit.zone === 0 ? [J.hip, J.neck] : hit.ends;
   const part = parts.reduce((a, b) => (hit.point.distanceTo(j[a]) < hit.point.distanceTo(j[b]) ? a : b));
-  const surface = V().copy(hit.point);
+  const surface = V().copy(hit.point), back = Q().copy(turnOf(f, part)).invert();
   beginStab(hand, f, { part, zone: hit.zone, high: hit.high, entry: surface.sub(j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(o.mesh.quaternion), depth: 0.05 });
   markWound(f, hand.stab, 0.035);
 }
@@ -2546,9 +2559,9 @@ function releaseStab(hand) {
   if (f.state !== 'off') { spray(at, V().copy(hand.vel).normalize().add(V(0, 0.3, 0)), 14, 2.2); sound('slice', at); }
   endStab(hand);
 }
-const stabSpot = (s) => V().copy(s.entry).add(s.shift).applyQuaternion(s.f.body.torsoTurn).add(s.f.body.j[s.part]);
+const stabSpot = (s) => V().copy(s.entry).add(s.shift).applyQuaternion(turnOf(s.f, s.part)).add(s.f.body.j[s.part]);
 function lockStab(hand, dt) {
-  const s = hand.stab, { f } = s, o = hand.held, spec = o.weapon, frame = f.body.torsoTurn;
+  const s = hand.stab, { f } = s, o = hand.held, spec = o.weapon, frame = turnOf(f, s.part);
   s.time += dt;
   if (f.state === 'off' || partGone(f, s.part)) { endStab(hand); return; }
   // Where your real hand wants the handle to be, and where the body lets it be
@@ -2590,7 +2603,7 @@ function lockStab(hand, dt) {
     s.drip += dt;
     if (s.drip > 0.04) { s.drip = 0; spray(stabSpot(s), V().copy(axis).multiplyScalar(-1).add(V(0, 0.4, 0)), 2, 1.4); buzz(hand, 0.45, 30); }
     if (s.dealt > 7) { hurtFighter(f, { dir: way, power: 0.6, zone: s.zone, damage: s.dealt }); s.dealt = 0; markWound(f, s, 0.035 + s.shift.length()); }
-    if (s.shift.length() > (s.zone ? s.zone === 1 ? CUT_LIMIT.head : CUT_LIMIT.limb : CUT_LIMIT.body)) { tearOut(hand, way); return; }
+    if (s.shift.length() > (s.zone ? s.zone === 1 ? CUT_LIMIT.head : CUT_LIMIT.limb : CUT_LIMIT.body)) { tearOut(hand, way, V().crossVectors(axis, way)); return; }
   }
   s.pull = V().copy(side).multiplyScalar(Math.min(1, 0.35 / (pull || 1)));
   if (net.mode !== 'client') { const h = f.holds.find((x) => x.who === 0 && x.side === hand.side && x.item === o.id); if (h) h.pull.copy(s.pull); }
@@ -2601,38 +2614,41 @@ function lockStab(hand, dt) {
   hand.pos.copy(o.pos).sub(V().copy(hand.gripOffset).applyQuaternion(hand.quat));
 }
 // Came out of the side, and took a piece with it
-function tearOut(hand, way) {
-  const s = hand.stab, { f, shift, zone, high } = s, cut = f.body.cut;
+function tearOut(hand, way, normal) {
+  const s = hand.stab, { f, shift, zone, high } = s, cut = f.body.cut, plane = cutPlane(f, zone, high, stabSpot(s), normal);
   let off = zone === 1 ? 1 : zone + (high ? 4 : 0);
-  if (!zone) {
+  if (!zone && plane[0] < 0.3 && !f.body.ripped) off = HALF; // through the belly takes them in half
+  else if (!zone) {
     const left = Math.abs(shift.x) > shift.length() * 0.45 ? shift.x < 0 : s.entry.x < 0;
     if (s.part === J.neck) off = shift.y > Math.abs(shift.x) * 1.3 ? 1 : left ? 6 : 7; else off = left ? 8 : 9;
   }
-  if (cut & LIMBS[off].bit) off = 1;
+  if (!zone && off !== HALF && cut & LIMBS[off].bit) off = 1;
+  const where = zone > 1 || off === HALF ? plane : null;
   const at = stabSpot(s);
   spray(at, V().copy(way).add(V(0, 0.4, 0)), 18, 3);
   sound('slice', at);
   buzz(hand, 1, 160);
   endStab(hand);
   hand.arriving = true; // the weapon catches up with your real hand
-  if (net.mode === 'client') send({ t: 'sever', e: f.id, z: off, v: pack(way) }); else sever(f, off, way);
+  if (net.mode === 'client') send({ t: 'sever', e: f.id, z: off, v: pack(way), a: where || undefined }); else sever(f, off, way, where);
 }
 // Let go while it is still in: it stays there
 function leaveIn(hand) {
-  const { f, part, depth } = hand.stab, o = hand.held, back = Q().copy(f.body.torsoTurn).invert();
+  const { f, part, depth } = hand.stab, o = hand.held, back = Q().copy(turnOf(f, part)).invert();
   const stuck = { f, part, depth, off: V().subVectors(o.pos, f.body.j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(o.mesh.quaternion) };
   endStab(hand);
   return stuck;
 }
 // Grab a weapon that is already in someone, and carry on from there
 function resumeStab(hand, f, depth) {
-  const o = hand.held, back = Q().copy(f.body.torsoTurn).invert(), axis = V(0, 1, 0).applyQuaternion(o.mesh.quaternion);
+  const o = hand.held, axis = V(0, 1, 0).applyQuaternion(o.mesh.quaternion);
   const entry = V().copy(o.pos).addScaledVector(axis, o.weapon.blade[1] - depth);
   const near = HIT_SHAPES.map(([zone, a, b, , , high]) => {
     const line = V().subVectors(f.body.j[b], f.body.j[a]), t = clamp(V().subVectors(entry, f.body.j[a]).dot(line) / (line.lengthSq() || 1), 0, 1);
     return { zone, high, part: t < 0.5 ? a : b, d: entry.distanceTo(V().copy(f.body.j[a]).addScaledVector(line, t)) - (zone ? 0 : 0.08) };
   }).filter((x) => !partGone(f, x.part)).sort((a, b) => a.d - b.d)[0];
   hand.arriving = false;
+  const back = Q().copy(turnOf(f, near.part)).invert();
   beginStab(hand, f, { part: near.part, zone: near.zone, high: near.high, depth, entry: entry.sub(f.body.j[near.part]).applyQuaternion(back), turn: Q().copy(back).multiply(o.mesh.quaternion) });
 }
 
@@ -2642,6 +2658,7 @@ const woundPaint = new THREE.MeshBasicMaterial({ color: 0xa8181d });
 const woundShape = new THREE.SphereGeometry(1, 12, 8);
 // The outside of the body near a point
 function skinPoint(f, zone, part, point) {
+  if (!zone && f.body.ripped) return V().copy(point);
   const back = Q().copy(f.body.torsoTurn).invert(), j = f.body.j;
   const middle = zone === 0 ? V().lerpVectors(j[J.hip], j[J.neck], clamp(V().subVectors(point, j[J.hip]).dot(V().subVectors(j[J.neck], j[J.hip])) / (SPINE * SPINE), 0, 1)) : V().copy(j[part]);
   const out = V().subVectors(point, middle).applyQuaternion(back);
@@ -2657,7 +2674,7 @@ function setWound(f, slot, part, off, way, long) {
   w.off.copy(off);
   w.turn.setFromUnitVectors(V(1, 0, 0), way);
   w.mesh.scale.set(long / 2, 0.0065 + Math.min(0.006, long * 0.05), 0.0065);
-  bleed(f, 'w' + slot, () => w.on && !partGone(f, w.part) ? V().copy(w.off).applyQuaternion(f.body.torsoTurn).add(f.body.j[w.part]) : null, 5 + long * 25);
+  bleed(f, 'w' + slot, () => w.on && !partGone(f, w.part) ? V().copy(w.off).applyQuaternion(turnOf(f, w.part)).add(f.body.j[w.part]) : null, 5 + long * 25);
 }
 function shareWound(f, slot, part, off, way, long) {
   setWound(f, slot, part, off, way, long);
@@ -2666,14 +2683,14 @@ function shareWound(f, slot, part, off, way, long) {
 }
 // A cut that grows as a stuck blade moves
 function markWound(f, s, long) {
-  const mid = V().copy(s.entry).addScaledVector(s.shift, 0.5).applyQuaternion(f.body.torsoTurn).add(f.body.j[s.part]);
-  const off = skinPoint(f, s.zone, s.part, mid).sub(f.body.j[s.part]).applyQuaternion(Q().copy(f.body.torsoTurn).invert());
+  const mid = V().copy(s.entry).addScaledVector(s.shift, 0.5).applyQuaternion(turnOf(f, s.part)).add(f.body.j[s.part]);
+  const off = skinPoint(f, s.zone, s.part, mid).sub(f.body.j[s.part]).applyQuaternion(Q().copy(turnOf(f, s.part)).invert());
   shareWound(f, s.slot, s.part, off, s.shift.lengthSq() > 1e-6 ? V().copy(s.shift).normalize() : V(0, 1, 0), long);
 }
 // A quick cut from a swing
 function markCut(f, hit, direction) {
   const part = hit.zone === 0 ? (hit.point.distanceTo(f.body.j[J.hip]) < hit.point.distanceTo(f.body.j[J.neck]) ? J.hip : J.neck) : hit.ends[0];
-  const back = Q().copy(f.body.torsoTurn).invert(), out = V().subVectors(hit.point, hit.centre).normalize();
+  const back = Q().copy(turnOf(f, part)).invert(), out = V().subVectors(hit.point, hit.centre).normalize();
   const way = V().copy(direction).addScaledVector(out, -direction.dot(out));
   if (way.lengthSq() < 0.01) way.set(0, 1, 0);
   shareWound(f, f.nextWound++ % WOUNDS, part, skinPoint(f, hit.zone, part, hit.point).sub(f.body.j[part]).applyQuaternion(back), way.normalize().applyQuaternion(back), 0.09);
@@ -2683,8 +2700,8 @@ function updateWounds() {
     if (!w) continue;
     w.mesh.visible = w.on && rules.spray && f.state !== 'off' && !partGone(f, w.part);
     if (!w.mesh.visible) continue;
-    w.mesh.position.copy(w.off).applyQuaternion(f.body.torsoTurn).add(f.body.j[w.part]);
-    w.mesh.quaternion.copy(f.body.torsoTurn).multiply(w.turn);
+    w.mesh.position.copy(w.off).applyQuaternion(turnOf(f, w.part)).add(f.body.j[w.part]);
+    w.mesh.quaternion.copy(turnOf(f, w.part)).multiply(w.turn);
   }
 }
 
@@ -2769,16 +2786,16 @@ function fewDrops(at) {
 // ----- Slashing: the cut follows the blade across the body -----
 function startSlash(hand, f, hit, direction) {
   const part = hit.zone === 0 ? (hit.point.distanceTo(f.body.j[J.hip]) < hit.point.distanceTo(f.body.j[J.neck]) ? J.hip : J.neck) : hit.ends[0];
-  const slash = { f, part, zone: hit.zone, ends: hit.ends, size: hit.size, slot: f.nextWound++ % WOUNDS, long: 0.05, shown: 0, time: 0, way: V().copy(direction), a: null };
+  const slash = { f, part, high: hit.high, cut: cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion), direction)), zone: hit.zone, ends: hit.ends, size: hit.size, slot: f.nextWound++ % WOUNDS, long: 0.05, shown: 0, time: 0, way: V().copy(direction), a: null };
   slash.a = onSkin(slash, hit.point);
   hand.slash = slash;
   hand.drag = 0.16; // the weapon meets some resistance
   growSlash(slash, slash.a, direction);
 }
-const onSkin = (s, point) => skinPoint(s.f, s.zone, s.part, point).sub(s.f.body.j[s.part]).applyQuaternion(Q().copy(s.f.body.torsoTurn).invert());
+const onSkin = (s, point) => skinPoint(s.f, s.zone, s.part, point).sub(s.f.body.j[s.part]).applyQuaternion(Q().copy(turnOf(s.f, s.part)).invert());
 function growSlash(s, b, direction) {
   const way = V().subVectors(b, s.a);
-  if (way.length() < 0.02) way.copy(direction).applyQuaternion(Q().copy(s.f.body.torsoTurn).invert());
+  if (way.length() < 0.02) way.copy(direction).applyQuaternion(Q().copy(turnOf(s.f, s.part)).invert());
   s.shown = s.long;
   shareWound(s.f, s.slot, s.part, V().copy(s.a).lerp(b, 0.5), way.normalize(), Math.min(0.34, s.long));
 }
@@ -2805,15 +2822,16 @@ function updateSlash(hand, dt) {
   hand.slash = null;
   // A long clean cut hurts more than a nick
   if (s.long > 0.09 && f.state !== 'off') {
-    hurtFighter(f, { dir: s.way, power: 0.6, zone: s.zone, damage: s.long * 60 * strength(o?.weapon || WEAPONS.sword) });
-    spray(V().copy(s.a).applyQuaternion(f.body.torsoTurn).add(f.body.j[s.part]), s.way, 5 + Math.round(s.long * 40), 3);
+    hurtFighter(f, { cut: s.cut, flags: s.zone > 1 ? SHARP | (s.high ? HIGH : 0) : 0, dir: s.way, power: 0.6, zone: s.zone, damage: s.long * 60 * strength(o?.weapon || WEAPONS.sword) });
+    spray(V().copy(s.a).applyQuaternion(turnOf(f, s.part)).add(f.body.j[s.part]), s.way, 5 + Math.round(s.long * 40), 3);
   }
 }
 
 // ===== LOOSE PIECES AND SPRAY =====
 const loosePieces = [];
+function binPiece(p) { scene.remove(p.mesh); if (p.mesh.own) p.mesh.geometry.dispose?.(); }
 function dropPiece(mesh, pos, quat, vel, r) {
-  if (loosePieces.length > 14) scene.remove(loosePieces.shift().mesh);
+  if (loosePieces.length > 14) binPiece(loosePieces.shift());
   scene.add(mesh);
   mesh.position.copy(pos); mesh.quaternion.copy(quat);
   const piece = { mesh, vel, spin: V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(12), life: 9, r, with: null };
@@ -2830,7 +2848,7 @@ function updatePieces(dt) {
       continue;
     }
     p.life -= dt;
-    if (p.life <= 0) { scene.remove(p.mesh); loosePieces.splice(i, 1); continue; }
+    if (p.life <= 0) { binPiece(p); loosePieces.splice(i, 1); continue; }
     if (p.life < 0.6) p.mesh.scale.setScalar(Math.max(0.01, p.life / 0.6));
     p.vel.y -= GRAVITY * dt;
     at.addScaledVector(p.vel, dt);
@@ -2863,38 +2881,14 @@ function updateSprays(dt) {
     if (s.life <= 0 || s.f.state === 'off') { sprays.splice(i, 1); continue; }
     if (s.next > 0) continue;
     s.next = 0.03;
-    const from = s.f.body.j[s.from], out = V().subVectors(s.f.body.j[s.to], from).normalize();
-    spray(V().copy(from).addScaledVector(out, 0.06), out, 2, 1 + s.life * 0.9);
+    const { at, way: out } = s.where();
+    spray(at.addScaledVector(out, 0.03), out, 2, 1 + s.life * 0.9);
   }
 }
 // 1: head, 2-5: lower left arm, right arm, left leg, right leg, 6-9: the same but whole
 const LIMBS = [null, { bit: CUT.head, from: J.neck, to: J.head, piece: 'head', r: 0.1 }, { bit: CUT.armL, from: J.elL, to: J.haL, piece: 'arm', r: 0.045 }, { bit: CUT.armR, from: J.elR, to: J.haR, piece: 'arm', r: 0.045 }, { bit: CUT.legL, from: J.knL, to: J.anL, piece: 'leg', r: 0.06 }, { bit: CUT.legR, from: J.knR, to: J.anR, piece: 'leg', r: 0.06 },
-  { bit: CUT.shoulderL, from: J.shL, to: J.elL, also: J.haL, piece: 'arm', whole: true, r: 0.05 }, { bit: CUT.shoulderR, from: J.shR, to: J.elR, also: J.haR, piece: 'arm', whole: true, r: 0.05 }, { bit: CUT.hipL, from: J.hpL, to: J.knL, also: J.anL, piece: 'leg', whole: true, r: 0.075 }, { bit: CUT.hipR, from: J.hpR, to: J.knR, also: J.anR, piece: 'leg', whole: true, r: 0.075 }];
-function cutOff(f, zone, push) {
-  const limb = LIMBS[zone], c = f.body;
-  if (!limb || c.cut & limb.bit) return;
-  const half = limb.whole && c.cut & (limb.bit / 16); // the lower part is already gone
-  c.cut |= limb.whole ? limb.bit | (limb.bit / 16) : limb.bit;
-  const a = c.j[limb.from], b = c.j[limb.to], way = V().subVectors(b, a).normalize();
-  const model = new THREE.Mesh(c.pieces[limb.piece + (limb.whole ? half ? 'Top' : 'Whole' : '')].geometry, bakedPaint);
-  const quat = zone === 1 ? Q().copy(c.head.quaternion) : Q().setFromUnitVectors(UP, way);
-  const piece = dropPiece(model, zone === 1 ? c.head.position : V().lerpVectors(a, b, 0.5), quat, V().copy(push).multiplyScalar(1.6).add(V(0, 2, 0)), limb.r);
-  if (zone === 1) model.scale.setScalar(HEAD_SIZE);
-  // If someone is holding that part, it stays in their hand
-  const has = (part) => part === limb.to || part === limb.also || part === limb.from;
-  for (const side of SIDES) { const hand = myHands[side]; if (hand.hold?.f === f && has(hand.hold.part)) { hand.hold = null; carryPiece(piece, net.id, side, hand); } }
-  if (net.mode === 'host') for (const h of f.holds) { const p = friends.get(h.who); if (h.item === null && p?.now && has(h.part)) carryPiece(piece, h.who, h.side, p.now[h.side]); }
-  const root = limb.whole ? (limb.piece === 'arm' ? J.neck : J.hip) : limb.from;
-  sprays.push({ f, from: limb.from, to: limb.to, root, life: 1.5, next: 0 });
-  bleed(f, 'cut' + zone, () => V().copy(c.j[limb.from]), 10);
-  spray(a, way, 14, 2.8);
-  sound('slice', a);
-  if (limb.piece === 'arm') {
-    const right = limb.to === J.haR || limb.to === J.elR;
-    if (right === (f.kind !== 'bow')) dropWeapon(f, push);
-    if (!right) dropShield(f, push);
-  }
-}
+  { bit: CUT.shoulderL, from: J.shL, to: J.elL, also: J.haL, piece: 'arm', whole: true, r: 0.05 }, { bit: CUT.shoulderR, from: J.shR, to: J.elR, also: J.haR, piece: 'arm', whole: true, r: 0.05 }, { bit: CUT.hipL, from: J.hpL, to: J.knL, also: J.anL, piece: 'leg', whole: true, r: 0.075 }, { bit: CUT.hipR, from: J.hpR, to: J.knR, also: J.anR, piece: 'leg', whole: true, r: 0.075 },
+  { bit: CUT.half, from: J.hip, to: J.neck, piece: 'half', r: 0.1 }]; // 10: cut in half
 function carryPiece(piece, who, side, hand) {
   const back = Q().copy(hand.quat).invert();
   piece.with = { who, side, hand, off: V().subVectors(piece.mesh.position, hand.pos).applyQuaternion(back), turn: Q().copy(back).multiply(piece.mesh.quaternion) };
@@ -2908,6 +2902,249 @@ function dropWeapon(f, push = V()) {
   dropPiece(new THREE.Mesh(f.weapon.geometry, bakedPaint), V().copy(f.weapon.position), Q().copy(f.weapon.quaternion), V().copy(push).multiplyScalar(0.8).add(V(0, 1, 0)), 0.03);
 }
 
+
+// ===== CUTTING ANYWHERE =====
+// A cut slices the body's own shape at the exact spot the blade went through, and closes both ends with red.
+// Arms and legs are measured in metres from the shoulder or hip, and the body in metres up from the hips.
+const CHAINS = [[J.shL, J.elL, J.haL, UPPER_ARM, FOREARM], [J.shR, J.elR, J.haR, UPPER_ARM, FOREARM], [J.hpL, J.knL, J.anL, THIGH, SHIN], [J.hpR, J.knR, J.anR, THIGH, SHIN]];
+const CUT_RANGE = [[0.05, 0.5], [0.05, 0.5], [0.09, 0.82], [0.09, 0.82]]; // closest and furthest place to cut
+const RIP_RANGE = [0.05, 0.36], HALF = 10; // HALF is the zone number for being cut in half
+const PART_AT = { [J.elL]: [0, UPPER_ARM], [J.elR]: [1, UPPER_ARM], [J.haL]: [0, UPPER_ARM + FOREARM], [J.haR]: [1, UPPER_ARM + FOREARM], [J.knL]: [2, THIGH], [J.knR]: [3, THIGH], [J.anL]: [2, THIGH + SHIN], [J.anR]: [3, THIGH + SHIN] };
+const LOWER = new Set([J.hip, J.hpL, J.hpR, J.knL, J.knR, J.anL, J.anR, J.waist]); // what belongs to the legs half
+const chainOf = (zone) => (zone - 2) % 4;
+const wholeKeep = () => [99, 99, 99, 99];
+// The way the body faces near a joint. The two halves can face different ways
+const turnOf = (f, part) => f.body.ripped && LOWER.has(part) ? f.body.pelvisTurn : f.body.torsoTurn;
+function partGone(f, part) {
+  if (f.boss) return false;
+  const c = f.body;
+  if (part === J.head) return !!(c.cut & CUT.head);
+  if (part >= J.belly) return !c.ripped;
+  const at = PART_AT[part];
+  return !!at && c.keep[at[0]] <= at[1];
+}
+// Where a cut end is, and which way it points
+function cutSpot(c, chain, at) {
+  const [a, b, d, long, more] = CHAINS[chain], j = c.j, upper = at < long;
+  const from = j[upper ? a : b], to = j[upper ? b : d];
+  return { at: V().lerpVectors(from, to, upper ? at / long : (at - long) / more), way: V().subVectors(to, from).normalize() };
+}
+// Works out where a hit would cut, and at what angle. normal is flat against the blade
+function cutPlane(f, zone, high, point, normal) {
+  const c = f.body, j = c.j;
+  let at, bone;
+  if (!zone) { const up = V().subVectors(j[J.neck], j[J.hip]); at = clamp(V().subVectors(point, j[J.hip]).dot(up) / (up.lengthSq() || 1), 0, 1) * SPINE; bone = c.torso; }
+  else if (zone === 1) return [0, 0, 0];
+  else {
+    const chain = chainOf(zone), [a, b, d, long, more] = CHAINS[chain], from = j[high ? a : b], way = V().subVectors(j[high ? b : d], from), t = clamp(V().subVectors(point, from).dot(way) / (way.lengthSq() || 1), 0, 1);
+    at = high ? t * long : long + t * more;
+    const limb = c[chain < 2 ? 'arms' : 'legs'][chain % 2 ? 'right' : 'left']; bone = high ? limb.upper : limb.lower;
+  }
+  const n = normal ? V().copy(normal).applyQuaternion(Q().copy(bone.quaternion).invert()) : V(0, 1, 0);
+  if (Math.abs(n.y) < 0.35) n.y = 0.35 * (n.y < 0 ? -1 : 1); // not along the bone
+  return [r3(at), r3(clamp(n.x / n.y, -0.7, 0.7)), r3(clamp(n.z / n.y, -0.7, 0.7))];
+}
+
+// ----- Slicing the shape -----
+const CUT_RED = new THREE.Color(0xa01a1e), CUT_DEEP = new THREE.Color(0x7c1015);
+function splitShape(d, side, way) {
+  const n = d.P.length / 3, val = new Float32Array(n), low = [], high = [], rims = new Map();
+  const X = { P: [], N: [], C: [], SI: [], SW: [], K: [], S: [], T: [] };
+  let next = n;
+  for (let i = 0; i < n; i++) val[i] = side(i);
+  const mid = (a, b) => { // a new corner where the edge from a to b crosses the cut
+    const t = val[a] / (val[a] - val[b]), same = [0, 1, 2, 3].every((k) => d.SI[a * 4 + k] === d.SI[b * 4 + k]);
+    for (const k of ['P', 'N', 'C', 'S']) for (let q = 0; q < 3; q++) X[k].push(d[k][a * 3 + q] + (d[k][b * 3 + q] - d[k][a * 3 + q]) * t);
+    for (let q = 0; q < 4; q++) { X.SI.push(d.SI[a * 4 + q]); X.SW.push(same ? d.SW[a * 4 + q] + (d.SW[b * 4 + q] - d.SW[a * 4 + q]) * t : d.SW[a * 4 + q]); }
+    X.K.push(d.K[a]); X.T.push(d.T[a]);
+    return next++;
+  };
+  for (let i = 0; i < d.I.length; i += 3) {
+    let a = d.I[i], b = d.I[i + 1], c = d.I[i + 2];
+    const ups = (val[a] >= 0) + (val[b] >= 0) + (val[c] >= 0);
+    if (!ups) { low.push(a, b, c); continue; }
+    if (ups === 3) { high.push(a, b, c); continue; }
+    const alone = ups === 1; // is the corner that is by itself above the cut?
+    while ((val[a] >= 0) !== alone) [a, b, c] = [b, c, a];
+    const p = mid(a, b), q = mid(a, c), p2 = mid(a, b), q2 = mid(a, c);
+    (alone ? high : low).push(a, p, q);
+    (alone ? low : high).push(p2, b, c, p2, c, q2);
+    if (d.T[a]) continue; // cloth has nothing inside it
+    const key = d.SW[a * 4] === 1 && !d.soft[a] ? 'b' + d.SI[a * 4] : 's' + d.K[a];
+    if (!rims.has(key)) rims.set(key, []);
+    rims.get(key).push(p, q);
+  }
+  // Close both ends
+  const at = (i) => V(...X.P.slice((i - n) * 3, (i - n) * 3 + 3));
+  for (const rim of rims.values()) {
+    const middle = V(), normal = way(rim[0], X, n);
+    for (const i of rim) middle.add(at(i));
+    middle.multiplyScalar(1 / rim.length);
+    for (const [list, s] of [[low, 1], [high, -1]]) for (let i = 0; i < rim.length; i += 2) {
+      const pq = [at(rim[i]), at(rim[i + 1])], top = V().copy(middle).addScaledVector(normal, s * 0.007);
+      const turned = V().crossVectors(V().subVectors(pq[0], top), V().subVectors(pq[1], top)).dot(normal) * s < 0;
+      const corners = turned ? [[top, rim[i]], [pq[1], rim[i + 1]], [pq[0], rim[i]]] : [[top, rim[i]], [pq[0], rim[i]], [pq[1], rim[i + 1]]];
+      for (const [p, like] of corners) {
+        const k = like - n;
+        X.P.push(p.x, p.y, p.z); X.N.push(normal.x * s, normal.y * s, normal.z * s);
+        const col = p === top ? CUT_DEEP : CUT_RED; X.C.push(col.r, col.g, col.b);
+        for (let q = 0; q < 4; q++) { X.SI.push(X.SI[k * 4 + q]); X.SW.push(X.SW[k * 4 + q]); }
+        for (let q = 0; q < 3; q++) X.S.push(X.S[k * 3 + q]);
+        X.K.push(X.K[k]); X.T.push(0);
+        list.push(next++);
+      }
+    }
+  }
+  const join = (k) => { const all = new d[k].constructor(d[k].length + X[k].length); all.set(d[k]); all.set(X[k], d[k].length); return all; };
+  const all = { I: null };
+  for (const k of ['P', 'N', 'C', 'SI', 'SW', 'K', 'S', 'T']) all[k] = join(k);
+  all.soft = new Uint8Array(next); all.soft.set(d.soft);
+  for (let i = n; i < next; i++) all.soft[i] = all.K[i] !== undefined && !(all.SW[i * 4] === 1 && d.rigid[all.SI[i * 4]]) ? 1 : 0;
+  all.rigid = d.rigid;
+  return { all, low, high };
+}
+function shapeFrom(d) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(d.P, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(d.N, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(d.C, 3));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(d.SI, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(d.SW, 4));
+  g.setIndex(Array.from(d.I));
+  return g;
+}
+function wearShape(c, d) {
+  if (c.skin.geometry !== c.whole.geometry) c.skin.geometry.dispose?.();
+  c.data = d;
+  c.skin.geometry = d === c.whole.data ? c.whole.geometry : shapeFrom(d);
+}
+// Turns the part that came off into something of its own, exactly as it looked at that moment
+function pieceFrom(c, d, list, origin, quat) {
+  const frames = c.bones.map((bone, b) => {
+    const spot = (x, y, z) => { const v = V(x, y, z), u = c.unbuild[b]; if (u) v.sub(u.pos).applyQuaternion(u.turn); for (let o = bone; o && o !== scene; o = o.parent) v.multiply(o.scale).applyQuaternion(o.quaternion).add(o.position); return v; };
+    const o = spot(0, 0, 0);
+    return [o, spot(1, 0, 0).sub(o), spot(0, 1, 0).sub(o), spot(0, 0, 1).sub(o)];
+  });
+  const back = Q().copy(quat).invert(), used = new Map(), P = [], N = [], C = [], I = [], p = V(), m = V();
+  for (const i of list) {
+    let k = used.get(i);
+    if (k === undefined) {
+      used.set(i, k = P.length / 3);
+      p.set(0, 0, 0); m.set(0, 0, 0);
+      for (let q = 0; q < 4; q++) {
+        const w = d.SW[i * 4 + q];
+        if (!w) continue;
+        const [o, x, y, z] = frames[d.SI[i * 4 + q]];
+        p.addScaledVector(o, w).addScaledVector(x, w * d.P[i * 3]).addScaledVector(y, w * d.P[i * 3 + 1]).addScaledVector(z, w * d.P[i * 3 + 2]);
+        m.addScaledVector(x, w * d.N[i * 3]).addScaledVector(y, w * d.N[i * 3 + 1]).addScaledVector(z, w * d.N[i * 3 + 2]);
+      }
+      p.sub(origin).applyQuaternion(back); m.applyQuaternion(back).normalize();
+      P.push(p.x, p.y, p.z); N.push(m.x, m.y, m.z); C.push(d.C[i * 3], d.C[i * 3 + 1], d.C[i * 3 + 2]);
+    }
+    I.push(k);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.setIndex(I);
+  const mesh = new THREE.Mesh(g, bakedPaint);
+  mesh.frustumCulled = false;
+  mesh.own = true; // nobody else uses this shape, so it can be thrown away afterwards
+  return mesh;
+}
+// One piece again, for the next time this body is used
+function healBody(c) {
+  c.cut = 0; c.cuts = [];
+  if (!c.whole) return;
+  c.keep = wholeKeep(); c.ripped = false; c.ripAt = 0;
+  if (c.data !== c.whole.data) wearShape(c, c.whole.data);
+}
+
+// ----- Taking something off -----
+// zone is which part (see LIMBS). cut = [how far along, tilt, tilt], or nothing to use the joint
+function cutOff(f, zone, push, cut) {
+  const limb = LIMBS[zone], c = f.body;
+  if (!limb || f.boss || !c.whole) return false;
+  if (zone === 1) return cutHead(f, push);
+  let [at, tx, tz] = cut || [zone === HALF ? 0.2 : (zone > 5 ? 0 : CHAINS[chainOf(zone)][3]) + 0.02, 0, 0];
+  if (zone === HALF) return cutInHalf(f, push, at, tx, tz);
+  const chain = chainOf(zone), kind = chain + 1, d = c.data;
+  at = clamp(at, ...CUT_RANGE[chain]);
+  if (at > c.keep[chain] - 0.05) return false; // already gone
+  const whole = at < CHAINS[chain][3], bit = LIMBS[2 + chain].bit;
+  const { at: spot, way } = cutSpot(c, chain, at);
+  const { all, low, high } = splitShape(d, (i) => d.K[i] === kind ? d.S[i * 3] - at + tx * d.S[i * 3 + 1] + tz * d.S[i * 3 + 2] : -1, (i, X, n) => (X.K[i - n] === kind && !d.rigid[X.SI[(i - n) * 4]] ? V(-tx, -1, tz) : V(tx, 1, tz)).normalize());
+  const reach = Math.min(c.keep[chain], CHAINS[chain][3] + CHAINS[chain][4]), middle = V().lerpVectors(spot, cutSpot(c, chain, reach).at, 0.5), quat = Q().setFromUnitVectors(UP, way);
+  const piece = dropPiece(pieceFrom(c, all, high, middle, quat), middle, quat, V().copy(push).multiplyScalar(1.6).add(V(0, 2, 0)), limb.r);
+  wearShape(c, Object.assign(all, { I: Uint32Array.from(low) }));
+  const before = c.keep[chain];
+  c.keep[chain] = at; c.cut |= whole ? bit | bit * 16 : bit;
+  c.cuts.push([zone, r3(at), r3(tx), r3(tz)]);
+  for (const w of f.wounds) if (w?.on && PART_AT[w.part]?.[0] === chain || w?.on && w.part === CHAINS[chain][0]) { // marks on the part that is gone
+    const p = V().copy(w.off).applyQuaternion(turnOf(f, w.part)).add(c.j[w.part]);
+    if (V().subVectors(p, spot).dot(way) > -0.02) w.on = false;
+  }
+  // If someone is holding that part, it stays in their hand
+  const has = (part) => PART_AT[part]?.[0] === chain && PART_AT[part][1] >= at && PART_AT[part][1] < before;
+  for (const side of SIDES) { const hand = myHands[side]; if (hand.hold?.f === f && has(hand.hold.part)) { hand.hold = null; carryPiece(piece, net.id, side, hand); } }
+  if (net.mode === 'host') for (const h of f.holds) { const p = friends.get(h.who); if (h.item === null && p?.now && has(h.part)) carryPiece(piece, h.who, h.side, p.now[h.side]); }
+  gush(f, 'cut' + chain, () => cutSpot(c, chain, c.keep[chain]));
+  spray(spot, way, 14, 2.8);
+  sound('slice', spot);
+  if (chain < 2) {
+    if (!!chain === (f.kind !== 'bow')) dropWeapon(f, push);
+    if (!chain) dropShield(f, push);
+  }
+  return true;
+}
+function cutHead(f, push) {
+  const c = f.body;
+  if (c.cut & CUT.head) return false;
+  c.cut |= CUT.head; c.cuts.push([1, 0, 0, 0]);
+  const model = new THREE.Mesh(c.pieces.head.geometry, bakedPaint), up = () => ({ at: V().copy(c.j[J.neck]), way: V().subVectors(c.j[J.head], c.j[J.neck]).normalize() });
+  const piece = dropPiece(model, c.head.position, Q().copy(c.head.quaternion), V().copy(push).multiplyScalar(1.6).add(V(0, 2, 0)), LIMBS[1].r);
+  model.scale.setScalar(HEAD_SIZE);
+  for (const side of SIDES) { const hand = myHands[side]; if (hand.hold?.f === f && hand.hold.part <= J.neck) { hand.hold = null; carryPiece(piece, net.id, side, hand); } }
+  if (net.mode === 'host') for (const h of f.holds) { const p = friends.get(h.who); if (h.item === null && p?.now && h.part <= J.neck) carryPiece(piece, h.who, h.side, p.now[h.side]); }
+  const { at, way } = up();
+  gush(f, 'cuthead', up);
+  spray(at, way, 14, 2.8);
+  sound('slice', at);
+  return true;
+}
+// Two halves, which fall separately
+function cutInHalf(f, push, at, tx, tz) {
+  const c = f.body, d = c.data, j = c.j;
+  if (c.ripped) return false;
+  at = clamp(at, ...RIP_RANGE);
+  const cloth = c.joined.torso, legs = [c.joined.legL, c.joined.legR];
+  const { all, low, high } = splitShape(d, (i) => { const k = d.K[i]; return k === 0 ? d.S[i * 3] - at + tx * d.S[i * 3 + 1] + tz * d.S[i * 3 + 2] : k === 3 || k === 4 ? -1 : 1; }, () => V(tx, 1, tz).normalize());
+  for (const i of low) for (let q = 0; q < 4; q++) if (cloth.includes(all.SI[i * 4 + q])) all.SI[i * 4 + q] = c.joined.pelvis;
+  for (const i of high) for (let q = 0; q < 4; q++) if (legs.includes(all.SI[i * 4 + q])) all.SI[i * 4 + q] = cloth[0]; // capes
+  const I = new Uint32Array(low.length + high.length); I.set(low); I.set(high, low.length);
+  wearShape(c, Object.assign(all, { I }));
+  c.ripped = true; c.ripAt = at; c.cut |= CUT.half;
+  c.pelvisTurn.copy(c.torsoTurn);
+  c.cuts.push([HALF, r3(at), r3(tx), r3(tz)]);
+  const middle = V().lerpVectors(j[J.hip], j[J.neck], at / SPINE), up = V().subVectors(j[J.neck], j[J.hip]).normalize();
+  // Each half needs its own middle to keep its shape. These hold the new end in place
+  const long = SPINE - at, stub = Math.max(at, 0.13), side = Math.hypot(0.172, long - 0.07), low2 = Math.hypot(0.085, stub + 0.02);
+  j[J.belly].copy(middle); j[J.waist].copy(j[J.hip]).addScaledVector(up, stub);
+  f.flop[J.belly]?.copy(f.flop[J.neck]); f.flop[J.waist]?.copy(f.flop[J.hip]);
+  c.sticks = [[J.belly, J.neck, long], [J.belly, J.shL, side], [J.belly, J.shR, side], [J.belly, J.head, long + 0.13, true], [J.belly, J.elL, 0.18, true], [J.belly, J.elR, 0.18, true], [J.waist, J.hip, stub], [J.waist, J.hpL, low2], [J.waist, J.hpR, low2], [J.waist, J.knL, 0.4, true], [J.waist, J.knR, 0.4, true]].map(([a, b, length, onlyMin = false]) => ({ a, b, length, stiff: 1, onlyMin })).concat(STICKS.filter((s) => LOWER.has(s.a) === LOWER.has(s.b)));
+  for (const w of f.wounds) if (w?.on && (w.part === J.hip || w.part === J.neck)) { const y = V().copy(w.off).applyQuaternion(c.torsoTurn).add(j[w.part]).sub(middle).dot(up); if (y > 0 === (w.part === J.hip)) w.on = false; }
+  gush(f, 'half1', () => ({ at: V().copy(j[J.belly]), way: V().subVectors(j[J.belly], j[J.neck]).normalize() }));
+  gush(f, 'half2', () => ({ at: V().lerpVectors(j[J.hip], j[J.waist], at / stub), way: V().subVectors(j[J.waist], j[J.hip]).normalize() }));
+  spray(middle, push, 26, 3.4); spray(middle, up, 12, 2.4);
+  sound('slice', middle);
+  dropShield(f, push);
+  return true;
+}
+function gush(f, key, where) {
+  sprays.push({ f, where, life: 1.5, next: 0 });
+  bleed(f, key, () => where().at, 10);
+}
 // ===== PLAYER =====
 // "player" is the whole play area. Move it to move the player.
 // The camera is your eyes, and the headset controls it in VR.
@@ -3137,6 +3374,7 @@ function updateHolds(hand, dt) {
 function letGo(hand, throwVelocity) {
   const o = hand.held;
   if (!o) return;
+  if (!throwVelocity && holsterIt(hand)) return;
   const stuck = hand.stab ? leaveIn(hand) : null;
   hand.held = null;
   hand.points = null;
@@ -3215,7 +3453,7 @@ function checkHits(hand, dt) {
       // Fists and anything without an edge can knock people out
       const blunt = w?.sharp ? (clean < 0.25 && !stab ? 9 : 0) : (hand.held ? w ? 16 + w.damage : 24 : 15 * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
       const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : speed * 0.5;
-      hurtFighter(f, { dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 && clean > 0.4 ? SHARP | (hit.high ? HIGH : 0) : 0 });
+      hurtFighter(f, { cut: w?.sharp && !stab && !f.boss ? cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion), direction)) : undefined, dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 && clean > 0.4 ? SHARP | (hit.high ? HIGH : 0) : 0 });
       hand.drag = 0.12;
       if (f.boss) { bossStruck(f, hit, out, w); if (w) buzz(hand, 1, 110); }
       else if (w?.sharp && (stab || clean >= 0.25)) {
@@ -3379,9 +3617,39 @@ for (let who = 0; who < MAX_PLAYERS; who++) for (const kind of GEAR) {
   o.gear = who;
   o.lost = 0;
 }
+// ----- Holsters: any weapon or shield can go on your hips or your back -----
+const TOO_LONG = 0.6; // anything longer than this (half its length, in metres) only fits on your back
+const fits = (o, h) => !!o?.weapon && (!h.held || h.held === o) && (h.place.startsWith('back') || o.weapon.shield || o.weapon.half[1] < TOO_LONG);
+function holsterSpot(h) { // where to let go
+  const s = h.place === 'hipL' || h.place === 'back2' ? -1 : 1;
+  return (h.place.startsWith('back') ? V(s * 0.17, 0.42, 0.1) : V(s * 0.2, 0.02, -0.02)).applyQuaternion(me.torsoTurn).add(me.j[J.hip]);
+}
+// The free holster that is closest to your hand, if you are near one
+function holsterNear(hand) {
+  if (!hand.held?.weapon || hand.stab) return null;
+  const palm = palmOf(hand), local = V().subVectors(palm, me.j[J.hip]).applyQuaternion(Q().copy(me.torsoTurn).invert());
+  let best = null, gap = 9;
+  for (const h of Object.values(holsters)) {
+    if (!fits(hand.held, h)) continue;
+    const back = h.place.startsWith('back'), d = palm.distanceTo(holsterSpot(h));
+    // Your back only counts when your hand is behind you or over your shoulder
+    if (d < (back ? 0.36 : 0.2) && (!back || (local.z > 0.03 && local.y > 0.12)) && d < gap) { gap = d; best = h; }
+  }
+  return best;
+}
+const freeHolster = (o, first) => [first, ...(o.weapon.shield ? ['back', 'back2', 'hipL', 'hipR'] : ['hipR', 'hipL', 'back2', 'back']).map((p) => holsters[p])].find((h) => h && !h.held && fits(o, h));
+function holsterIt(hand) {
+  const h = holsterNear(hand);
+  if (!h || hand.vel.length() > 2.2) return false;
+  const o = hand.held;
+  hand.points = null;
+  putAway(o, h);
+  buzz(hand, 0.8, 90); sound('clang', h.pos.copy(holsterSpot(h)));
+  return true;
+}
 const parked = (o) => o.gear !== undefined && o.pos.y < -5;
 const holsters = {};
-for (const place of ['hipL', 'hipR', 'back']) holsters[place] = { holster: true, place, held: null, pos: V(), quat: Q(), side: 'right' };
+for (const place of ['hipL', 'hipR', 'back', 'back2']) holsters[place] = { holster: true, place, held: null, pos: V(), quat: Q(), side: 'right', ready: false };
 function myGear() {
   const used = [];
   return mine().gear.map(([kind, place]) => {
@@ -3413,18 +3681,23 @@ function updateGear(dt) {
     if (o.heldBy || o.holder !== null) { o.lost = 0; continue; }
     // Dropped or thrown gear comes back to you
     o.lost += dt;
-    if (parked(o) || o.lost > (o.stuck || Number.isInteger(o.inside) ? 9 : 2.8)) { if (!parked(o)) burst(o.pos, 0xffe08a, 8, 1.2); putAway(o, h); }
+    if (parked(o) || o.lost > (o.stuck || Number.isInteger(o.inside) ? 9 : 2.8)) { const free = freeHolster(o, h); if (!free) continue; if (!parked(o)) burst(o.pos, 0xffe08a, 8, 1.2); putAway(o, free); }
   }
   const j = me.j, turn = me.torsoTurn, at = (x, y, z) => V(x, y, z).applyQuaternion(turn).add(j[J.hip]);
   for (const h of Object.values(holsters)) {
     const o = h.held;
     if (!o || o.heldBy !== h) { h.held = null; continue; }
     o.holdTime += dt;
-    const s = h.place === 'hipL' ? -1 : 1, spec = o.weapon;
-    if (h.place === 'back') {
-      if (spec.shield) { h.pos.copy(at(0, 0.26, 0.2)); h.quat.setFromUnitVectors(UP, V(0, 0, 1)).premultiply(turn); }
-      else { h.pos.copy(at(0.05, 0.3, 0.17)); h.quat.setFromAxisAngle(V(0, 0, 1), -0.5).premultiply(turn); }
-    } else {
+    const s = h.place === 'hipL' || h.place === 'back2' ? -1 : 1, spec = o.weapon, outer = h.place === 'back2' && holsters.back.held ? 0.05 : 0;
+    if (h.place.startsWith('back')) {
+      if (spec.shield) { h.pos.copy(at(0, 0.26, 0.2 + outer)); h.quat.setFromUnitVectors(UP, V(0, 0, 1)).premultiply(turn); }
+      else if (spec.half[1] > 0.7) { h.quat.setFromAxisAngle(V(0, 0, 1), -0.4 * s).premultiply(turn); h.pos.copy(at(0, 0.24, 0.17 + outer)); } // poles stand up straight
+      else { // the handle sticks up over your shoulder
+        h.quat.setFromUnitVectors(UP, V(-s * 0.5, -0.86, 0)).premultiply(turn);
+        h.pos.copy(at(0.2 * s, 0.5, 0.17 + outer)).add(V(0, -spec.grip, 0).applyQuaternion(h.quat));
+      }
+    } else if (spec.shield) { h.pos.copy(at(s * 0.235, 0.02, 0.02)); h.quat.setFromUnitVectors(UP, V(s, 0, 0)).premultiply(turn); }
+    else {
       // Handle up at the belt, blade pointing down and slightly back
       const q = Q().setFromAxisAngle(V(1, 0, 0), -0.35).multiply(Q().setFromAxisAngle(V(0, 0, 1), Math.PI));
       h.quat.copy(turn).multiply(q);
@@ -3441,6 +3714,7 @@ function drawGear() {
     const hand = kind === 'shield' || i ? myHands.left : myHands.right;
     if (!hand.held) { take(hand, o); drew = true; }
   });
+  if (!drew && !myHands.right.held) for (const h of Object.values(holsters)) if (h.held && h.held.gear === undefined) { take(myHands.right, h.held); drew = true; break; }
   refreshButtons();
   return drew;
 }
@@ -4226,13 +4500,17 @@ const nearLine = (p, on, way) => { const d = V().subVectors(p, on); return d.add
 // The character's own surface is skipped inside each hole, and the inside of the body is a flat dark red.
 const HOLES = 6;
 const HOLE_SIZE = [0.05, 0.034, 0.02, 0.018, 0.02, 0.018, 0.036, 0.026, 0.036, 0.026]; // body, head, arms, legs, in metres
-const shapeOf = (hit) => HIT_SHAPES.findIndex((s) => s[0] === hit.zone && s[1] === hit.ends[0]);
+const shapeOf = (hit) => hit.zone === 0 ? 1 : HIT_SHAPES.findIndex((s) => s[0] === hit.zone && s[1] === hit.ends[0]);
 const holeSize = (n, big) => HOLE_SIZE[n === 1 ? 0 : n === 0 ? 1 : n] * (n > 1 ? Math.min(big, 1.25) : big);
 // Each part of the body has its own middle and direction, so a hole stays put when they move
 function holeFrame(f, n, u) {
   const [zone, a, b] = HIT_SHAPES[n], j = f.body.j;
   if (zone === 1) return { at: V().copy(j[J.head]), turn: Q().copy(f.body.head.quaternion) };
   const at = V().lerpVectors(j[a], j[b], u);
+  if (!zone && f.body.ripped) { // the hole stays in the half that it was made in
+    const low = u * SPINE < f.body.ripAt, turn = Q().copy(low ? f.body.pelvisTurn : f.body.torsoTurn);
+    return { at: V(0, low ? u * SPINE : (u - 1) * SPINE, 0).applyQuaternion(turn).add(j[low ? J.hip : J.neck]), turn };
+  }
   if (!zone) return { at, turn: Q().copy(f.body.torsoTurn) };
   const down = V(0, -1, 0).applyQuaternion(f.body.torsoTurn), along = V().subVectors(j[b], j[a]).normalize();
   return { at, turn: Q().setFromUnitVectors(down, along).multiply(f.body.torsoTurn) };
@@ -4298,9 +4576,9 @@ uniform int holeN; uniform vec4 holeA[6]; uniform vec4 holeB[6]; uniform float h
     float near = 1.0 - smoothstep(0.004, 0.013, gap);
     if (near > rim) { rim = near; heat = holeB[i].w; }
   }
-  if (!gl_FrontFacing && nearest > 0.055) discard;
 `).replace('#include <dithering_fragment>', `#include <dithering_fragment>
-  if (!gl_FrontFacing) gl_FragColor.rgb = holeIn;
+  // The inside is never see-through: red near the hole, and just dark further away (like under a hood)
+  if (!gl_FrontFacing) gl_FragColor.rgb = mix(holeIn * (0.55 + 0.45 * (1.0 - smoothstep(0.0, 0.16, nearest))), gl_FragColor.rgb * 0.4, smoothstep(0.2, 0.26, nearest));
   else gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(0.36, 0.05, 0.05), vec3(1.0, 0.55, 0.15), heat), rim);`);
   };
   return body.holed = { material, uniforms, plain: body.skin.material };
@@ -4315,8 +4593,8 @@ function updateHoles(dt) {
     if (f.state !== 'off') for (const h of f.holes) {
       if (!h?.on) continue;
       h.age += dt;
-      const limb = LIMBS[HIT_SHAPES[h.n][0]];
-      if (limb && f.body.cut & (h.n > 1 && h.n % 2 === 0 ? limb.bit * 16 : limb.bit)) { h.on = false; continue; }
+      const chain = (h.n - 2) >> 1;
+      if (h.n === 0 ? f.body.cut & CUT.head : h.n > 1 && f.body.keep[chain] <= (h.n % 2 ? CHAINS[chain][3] + h.u * CHAINS[chain][4] : h.u * CHAINS[chain][3])) { h.on = false; continue; }
       const { uniforms: u } = holedSkin(f.body);
       placeHole(f, h);
       const open = Math.min(1, h.age / 0.16);
@@ -4529,8 +4807,8 @@ function makeFighter(id, type) {
   const f = { id, typeId: -1, type: {}, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
     neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, draw: 0,
-    flop: Array.from({ length: 15 }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0, holes: [], nextHole: 0 };
-  if (type < 0) f.body = { root: new THREE.Group(), head: new THREE.Group(), skin: {}, j: Array.from({ length: 15 }, () => V()), cut: 0, blink: 0, torsoTurn: Q() }; else setType(f, type);
+    flop: Array.from({ length: JOINTS }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0, holes: [], nextHole: 0 };
+  if (type < 0) f.body = { root: new THREE.Group(), head: new THREE.Group(), skin: {}, j: Array.from({ length: JOINTS }, () => V()), cut: 0, blink: 0, torsoTurn: Q() }; else setType(f, type);
   return f;
 }
 // One of each kind of enemy
@@ -4559,7 +4837,7 @@ function placeFighter(f, x, z, yaw, state) {
   f.combo = 0; f.waiting = [];
   for (const w of f.wounds) if (w) w.on = false;
   clearHoles(f);
-  f.body.cut = 0; f.body.blend = 0;
+  healBody(f.body); f.body.blend = 0;
   f.body.feet.left.ready = f.body.feet.right.ready = false;
   f.body.lastHip = null;
   for (const o of objects) if (o.stuck?.f === f) o.stuck = null;
@@ -4636,11 +4914,11 @@ function targets() {
 
 // hit = { dir, power, zone, twist, damage, flags }
 function hurtFighter(f, hit) {
-  if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(hit.dir), w: r3(hit.power), z: hit.zone ?? 0, s: r3(hit.twist ?? 0), m: r3(hit.damage), b: r3(hit.blunt ?? 0), f: hit.flags ?? 0 });
+  if (net.mode === 'client') send({ t: 'hit', e: f.id, d: pack(hit.dir), w: r3(hit.power), z: hit.zone ?? 0, s: r3(hit.twist ?? 0), m: r3(hit.damage), b: r3(hit.blunt ?? 0), f: hit.flags ?? 0, a: hit.cut });
   else applyHit(f, hit);
 }
 function applyHit(f, hit) {
-  let { dir, power, zone = 0, twist = 0, damage, blunt = 0, flags = 0 } = hit;
+  let { dir, power, zone = 0, twist = 0, damage, blunt = 0, flags = 0, cut } = hit;
   if (f.state === 'off') return;
   if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
   if (f.boss) { bossHit(f, hit); return; }
@@ -4691,10 +4969,12 @@ function applyHit(f, hit) {
   if (flags & SHARP && zone > 0) {
     f.limbs[zone] += damage;
     if (zone === 1 ? (beaten || wasDead) && damage > 18 : beaten || wasDead || f.limbs[zone] > 34) {
-      cutOff(f, zone > 1 && flags & HIGH ? zone + 4 : zone, push);
+      cutOff(f, zone > 1 && flags & HIGH ? zone + 4 : zone, push, zone > 1 ? cut : null);
       if (zone > 3 && !wasDead) beaten = true; // cannot stand any more
     }
   }
+  // A finishing blow across the belly goes right through
+  if (flags & SHARP && zone === 0 && cut && !f.body.ripped && (wasDead ? damage > 14 : beaten && damage > 18)) { cutOff(f, HALF, push, cut); beaten = !wasDead; }
   if (asleep || (beaten && blunt && !(flags & SHARP) && !(f.body.cut & CUT.head))) { if (f.state !== 'ko') knockCold(f, speed); return; }
   if (beaten) {
     dropWeapon(f, push);
@@ -4702,7 +4982,8 @@ function applyHit(f, hit) {
     enter(f, 'down');
   } else if (wasDead) { if (flags & LIFT) goLimp(f, 'down', speed, 2); }
   else if (flags & LIFT) goLimp(f, 'rag', speed.multiplyScalar(0.4), 2.4);
-  else if (flags & KNOCK) goLimp(f, 'rag', speed);
+  else if (flags & KNOCK || (f.state === 'getup' && p > 1.1 && f.t < RISE * 0.85)) goLimp(f, 'rag', speed); // knocked back down before they are up
+  else if (f.state === 'getup' && !(flags & (FREEZE | SHOCK))) return;
   else if (floppy(f) || f.state === 'held') return;
   else if (flags & FREEZE) enter(f, 'frozen');
   else if (flags & SHOCK) { enter(f, 'stunned'); f.wait = 1.3; f.stagger = 1.2; }
@@ -4896,13 +5177,11 @@ function updateFighter(f, dt) {
       }
       if (f.state === 'rag' && f.t > 1.7 && f.flop[J.hip].length() < 0.6) {
         // Get back up, facing the way the chest points
-        const chest = V(0, 0, -1).applyQuaternion(torsoFromJoints(f.body.j)), head = V().subVectors(f.headPos, f.body.j[J.hip]);
-        const flat = Math.hypot(chest.x, chest.z) > 0.4 ? chest : head;
-        f.yaw = Math.atan2(-flat.x, -flat.z);
+        f.yaw = wayUp(f);
         for (const v of [f.vel, f.lean, f.leanVel, f.headTip, f.headTipVel]) v.set(0, 0, 0);
         f.twist = f.twistVel = 0; f.stagger = 0.5;
         keepOutOfTables(f.pos, 0.28);
-        saveForBlend(f.body);
+        saveForBlend(f.body, 0.45);
         enter(f, 'getup');
       }
     } else if (f.net) f.body.j.forEach((p, i) => p.lerp(f.net[i], 1 - Math.exp(-16 * dt)));
@@ -4936,8 +5215,12 @@ function updateFighter(f, dt) {
   f.time += dt;
   f.daze = Math.max(0, f.daze - 5 * dt);
 
+  if (f.state === 'getup' && boss) { // slides along as they get their feet under them
+    const step = riseShift(f, f.t) - riseShift(f, f.t - dt);
+    f.pos.addScaledVector(V(0, 0, step).applyQuaternion(yawTurn(f.yaw)), 1);
+  }
   if (boss) {
-    if (f.state === 'getup' && f.t > 0.75) { enter(f, f.id ? 'walk' : 'idle'); f.wait = 0.4; }
+    if (f.state === 'getup' && f.t > RISE) { enter(f, f.id ? 'walk' : 'idle'); f.wait = 0.4; }
     if (f.state === 'held') { f.vel.multiplyScalar(Math.exp(-12 * dt)); dragHeld(f, dt); if (floppy(f)) return; if (f.state === 'held' && !f.holds.length) enter(f, 'stunned'); }
     else if (!f.id && f.state === 'stunned' && f.t > f.wait) enter(f, 'idle');
     else if (f.id && f.state !== 'getup') { think(f, dt); if (floppy(f)) return; }
@@ -4972,9 +5255,8 @@ function updateFighter(f, dt) {
   const yaw = f.yaw + f.twist, turn = yawTurn(yaw), wobble = Math.min(1, f.stagger);
   const breathe = Math.sin(f.time * 1.6) * 0.004;
   const lean = V(Math.sin(f.time * 11) * 0.05 * wobble, 0, 0).applyQuaternion(turn).add(f.lean);
-  const rise = f.state === 'getup' ? Math.min(1, f.t / 0.7) : 1;
-  const hip = V(f.pos.x, 0.93 - wobble * 0.06 - (1 - rise) * 0.45, f.pos.z).addScaledVector(f.lean, 0.1);
-  if (rise < 1) lean.add(V(0, 0, -0.7 * (1 - rise)).applyQuaternion(turn));
+  if (f.state === 'getup') { poseGettingUp(f, dt, main); return; }
+  const hip = V(f.pos.x, 0.93 - wobble * 0.06, f.pos.z).addScaledVector(f.lean, 0.1);
   f.neck.copy(hip).addScaledVector(V(lean.x, 1, lean.z).normalize(), SPINE + breathe);
   const tip = V(lean.x * 0.7 + f.headTip.x, 1, lean.z * 0.7 + f.headTip.z).normalize();
   const headQuat = Q().setFromUnitVectors(UP, tip).multiply(turn);
@@ -5024,20 +5306,24 @@ function updateFighter(f, dt) {
 const HIT_SHAPES = [[1, J.head, J.head, 0.12, 1], [0, J.hip, J.neck, 0.16, 5], [2, J.shL, J.elL, 0.06, 3, true], [2, J.elL, J.haL, 0.055, 4], [3, J.shR, J.elR, 0.06, 3, true], [3, J.elR, J.haR, 0.055, 4], [4, J.hpL, J.knL, 0.085, 4, true], [4, J.knL, J.anL, 0.065, 4], [5, J.hpR, J.knR, 0.085, 4, true], [5, J.knR, J.anR, 0.065, 4]];
 function touchFighter(f, a, b, r) {
   if (f.boss) return touchBoss(f, a, b, r);
-  const j = f.body.j, move = V().subVectors(b, a), len2 = move.lengthSq();
+  const c = f.body, j = c.j, move = V().subVectors(b, a), len2 = move.lengthSq();
   const middle = V().lerpVectors(a, b, 0.5);
-  if (middle.distanceTo(j[J.hip]) > 1.5 + Math.sqrt(len2)) return null;
+  if (middle.distanceTo(j[J.hip]) > (c.ripped ? 4 : 1.5) + Math.sqrt(len2)) return null;
   let best = null, bestGap = 0;
-  for (const [zone, from, to, size, steps, high = false] of HIT_SHAPES) {
-    const limb = LIMBS[zone];
-    if (limb && f.body.cut & limb.bit && (zone === 1 || from === limb.from)) continue;
-    if (zone > 1 && f.body.cut & (limb.bit * 16)) continue;
+  const test = (zone, from, to, size, steps, high, upTo = 1) => {
     for (let i = 0; i < steps; i++) {
-      const c = V().lerpVectors(j[from], j[to], steps > 1 ? i / (steps - 1) : 0);
+      const c = V().lerpVectors(j[from], j[to], (steps > 1 ? i / (steps - 1) : 0) * upTo);
       const t = len2 > 1e-9 ? clamp(V().subVectors(c, a).dot(move) / len2, 0, 1) : 1;
       const point = V().copy(a).addScaledVector(move, t), gap = point.distanceTo(c) - size - r;
       if (gap < bestGap) { bestGap = gap; best = { zone, high, ends: [from, to], centre: c, point, size }; }
     }
+  };
+  for (const [zone, from, to, size, steps, high = false] of HIT_SHAPES) {
+    if (zone === 1) { if (!(c.cut & CUT.head)) test(zone, from, to, size, steps, high); }
+    else if (zone > 1) { // only as much of the arm or leg as is still there
+      const [, , , long, more] = CHAINS[zone - 2], left = high ? c.keep[zone - 2] / long : (c.keep[zone - 2] - long) / more;
+      if (left > 0.1) test(zone, from, to, size, steps, high, Math.min(1, left));
+    } else if (c.ripped) { test(0, J.hip, J.waist, size, 2, false); test(0, J.belly, J.neck, size, 4, false); } else test(zone, from, to, size, steps, high);
   }
   return best;
 }
@@ -5061,12 +5347,12 @@ function objectsHitFighters(dt) {
       const into = -out.dot(o.vel), speed = o.vel.length();
       if (into > 1.5) {
         const direction = V().copy(o.vel).normalize();
-        applyHit(f, { dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), blunt: sharp ? 0 : into * (o.weapon ? 7 : o.half.length() > 0.2 ? 6 : 4), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
+        applyHit(f, { cut: sharp && !f.boss ? cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(o.mesh.quaternion), direction)) : undefined, dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), blunt: sharp ? 0 : into * (o.weapon ? 7 : o.half.length() > 0.2 ? 6 : 4), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
         if (f.boss) bossStruck(f, hit, out, o.weapon);
         else if (sharp && f.id) { markCut(f, hit, V(0, 1, 0)); spray(hit.point, out, 8); sound('slice', hit.point); } else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
         // Sharp weapons thrown hard enough stick in
         if (sharp && speed > 5 && f.id && !f.boss && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
-          const part = hit.zone ? J.head : J.neck, back = Q().copy(f.body.torsoTurn).invert();
+          const part = hit.zone ? J.head : J.neck, back = Q().copy(turnOf(f, part)).invert();
           const point = Q().setFromUnitVectors(UP, direction), blade = V(0, o.weapon.blade[1] - 0.16, 0).applyQuaternion(point);
           o.stuck = { f, part, depth: 0.16, off: V().copy(hit.point).sub(blade).sub(f.body.j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(point) };
           break;
@@ -5083,12 +5369,77 @@ function followStuck() {
     if (!o.stuck) continue;
     const { f, part, off, turn } = o.stuck;
     if (f.state === 'off') { o.stuck = null; o.vel.set(0, 0, 0); continue; }
-    o.mesh.quaternion.copy(f.body.torsoTurn).multiply(turn);
-    o.pos.copy(off).applyQuaternion(f.body.torsoTurn).add(f.body.j[part]);
+    o.mesh.quaternion.copy(turnOf(f, part)).multiply(turn);
+    o.pos.copy(off).applyQuaternion(turnOf(f, part)).add(f.body.j[part]);
     o.vel.set(0, 0, 0);
   }
 }
 
+
+// ===== GETTING BACK UP =====
+// From their back they sit up, get their feet under them and stand. From their front they push up, kneel and stand.
+// Every row is a moment: when it happens, and where each part is (sideways, up, forwards is negative) with the floor at 0.
+const blendTo = (a, b, k) => a + (b - a) * k;
+const RISE = 2.1; // seconds
+const UP_FROM_BACK = { shift: -0.36, rows: [
+  { at: 0, hip: [0, 0.11, 0], neck: [0, 0.11, 0.51], look: 1.4, hands: [0.3, 0.06, 0.12], feet: [0.11, 0.05, -0.84], tip: 1.3 },
+  { at: 0.24, hip: [0, 0.13, 0], neck: [0, 0.52, 0.32], look: 0.25, hands: [0.27, 0.05, 0.36], feet: [0.12, 0.02, -0.66], tip: 0.8 },
+  { at: 0.42, hip: [0, 0.16, 0], neck: [0, 0.66, -0.06], look: -0.25, hands: [0.24, 0.05, 0.2], feet: [0.12, 0, -0.42], tip: 0.05 },
+  { at: 0.64, hip: [0, 0.4, -0.12], neck: [0, 0.8, -0.44], look: -0.45, hands: [0.17, 0.42, -0.6], feet: [0.13, 0, -0.38], tip: 0 },
+  { at: 0.84, hip: [0, 0.76, -0.31], neck: [0, 1.23, -0.5], look: -0.2, hands: [0.2, 0.68, -0.5], feet: [0.11, 0, -0.36], tip: 0 },
+  { at: 1, hip: [0, 0.93, -0.36], neck: [0, 1.44, -0.36], look: 0, hands: [0.27, 0.84, -0.42], feet: [0.1, 0, -0.36], tip: 0 }] };
+const UP_FROM_FRONT = { shift: -0.12, rows: [
+  { at: 0, hip: [0, 0.11, 0], neck: [0, 0.11, -0.51], look: -0.5, hands: [0.3, 0.05, -0.42], feet: [0.11, 0.03, 0.84], tip: -1.4 },
+  { at: 0.2, hip: [0, 0.16, 0.02], neck: [0, 0.36, -0.45], look: 0.1, hands: [0.24, 0.04, -0.42], feet: [0.11, 0.04, 0.74], tip: -1.3 },
+  { at: 0.42, hip: [0, 0.46, 0.12], neck: [0, 0.56, -0.38], look: -0.4, hands: [0.21, 0.04, -0.46], feet: [0.11, 0.06, 0.5], tip: -1.2 },
+  { at: 0.64, hip: [0, 0.52, 0.04], neck: [0, 0.98, -0.18], look: -0.45, hands: [0.17, 0.56, -0.32], one: [0.3, 0.5, 0.0], feet: [0.13, 0, -0.3], back: [0.11, 0.07, 0.42], tip: 0 },
+  { at: 0.84, hip: [0, 0.76, -0.06], neck: [0, 1.22, -0.27], look: -0.2, hands: [0.19, 0.68, -0.3], one: [0.28, 0.72, -0.1], feet: [0.11, 0, -0.24], back: [0.1, 0.03, 0.12], tip: 0 },
+  { at: 1, hip: [0, 0.93, -0.12], neck: [0, 1.44, -0.12], look: 0, hands: [0.27, 0.84, -0.18], feet: [0.1, 0, -0.12], tip: 0 }] };
+const risePlan = (f) => f.onBack ? UP_FROM_BACK : UP_FROM_FRONT;
+const riseShift = (f, t) => risePlan(f).shift * ease(0.4, 1, t / RISE);
+// Are they on their back or their front, and which way will they face when they stand up?
+function wayUp(f) {
+  const j = f.body.j, chest = V(0, 0, -1).applyQuaternion(torsoFromJoints(j)), way = V().subVectors(j[J.neck], j[J.hip]);
+  f.onBack = chest.y > 0;
+  if (Math.hypot(way.x, way.z) < 0.15) way.copy(chest).multiplyScalar(f.onBack ? -1 : 1); // folded up
+  if (f.onBack) way.multiplyScalar(-1);
+  return Math.atan2(-way.x, -way.z);
+}
+function poseGettingUp(f, dt, main) {
+  const { rows } = risePlan(f), u = clamp(f.t / RISE, 0, 1), i = Math.max(0, rows.findIndex((r, n) => n && u <= r.at) - 1), a = rows[i], b = rows[i + 1], k = ease(a.at, b.at, u);
+  const turn = yawTurn(f.yaw), base = V(f.pos.x, 0, f.pos.z).sub(V(0, 0, riseShift(f, f.t)).applyQuaternion(turn));
+  const sway = Math.sin(f.t * 9) * 0.02 * ease(0.3, 0.6, u) * (1 - ease(0.85, 1, u)); // still a bit dizzy
+  const spot = (key, s = 0, other) => { const p = a[other] || a[key], q = b[other] || b[key]; return V(blendTo(p[0], q[0], k) * (s || 1) + (s ? 0 : sway), blendTo(p[1], q[1], k), blendTo(p[2], q[2], k)).applyQuaternion(turn).add(base); };
+  const hip = spot('hip'), look = blendTo(a.look, b.look, k);
+  f.neck.copy(spot('neck'));
+  const headQuat = Q().copy(turn).multiply(Q().setFromAxisAngle(V(1, 0, 0), look)).multiply(Q().setFromAxisAngle(V(0, 0, 1), sway * 5));
+  const spine = V().subVectors(f.neck, hip).normalize();
+  f.headPos.copy(f.neck).addScaledVector(spine.lerp(V(0, 1, 0).applyQuaternion(headQuat), 0.5).normalize(), 0.155);
+  const hands = {}, soles = {};
+  for (const side of SIDES) {
+    const s = sign[side], right = side === 'right', pos = spot('hands', s, right ? 'one' : null), flat = 1 - ease(0.42, 0.64, u); // palms on the floor, then hanging
+    let quat = Q().copy(turn).multiply(Q().setFromAxisAngle(V(1, 0, 0), -1.1 * (1 - flat)));
+    if (f.shield?.visible && !right) { f.shield.quaternion.copy(quat).multiply(f.shieldGrip.turn); f.shield.position.copy(f.shieldGrip.offset).applyQuaternion(quat).add(pos); }
+    if (f.armed && f.weapon && side === main) { // lies along the floor, then comes up with them
+      const weaponQuat = Q().setFromUnitVectors(UP, V(-s * 0.5 * flat, 0.12 + (1 - flat) * 0.35, -1).normalize().applyQuaternion(turn)).multiply(turn);
+      const g = swingPose(f), ready = ease(0.72, 1, u); // back on guard as they straighten up
+      pos.lerp(V(g[0], g[1], g[2]).applyQuaternion(turn).add(f.neck), ready);
+      weaponQuat.slerp(Q().setFromUnitVectors(UP, V(g[3], g[4], g[5]).normalize().applyQuaternion(turn)).multiply(turn), ready);
+      quat = Q().copy(weaponQuat).multiply(Q().copy(f.grip.turn).invert());
+      f.weapon.quaternion.copy(weaponQuat);
+      f.weapon.position.copy(f.grip.offset).applyQuaternion(quat).add(pos);
+      f.spec.blade.forEach((y, n) => f.blade[n].set(0, y, 0).applyQuaternion(weaponQuat).add(f.weapon.position));
+    }
+    hands[side] = { pos, quat };
+    const c = f.armed && side === main ? 0.9 : 0.15 + 0.4 * (1 - flat);
+    curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt);
+    const tip = blendTo(right && a.back ? -0.9 : a.tip, right && b.back ? -0.9 : b.tip, k);
+    soles[side] = { pos: spot('feet', s, right ? 'back' : null), tip };
+  }
+  poseCharacter(f.body, { hip, neck: f.neck, yaw: f.yaw, headPos: f.headPos, headQuat, hands, soles }, dt);
+  setEyes(f.body, u < 0.25 || Math.sin(f.t * 14) > 0.93 ? 'shut' : 'open', f.t);
+  f.body.mouth.scale.set(1, 0.6, 0.5);
+}
 // ===== BOSSES: the stone golem and the dragon =====
 // They sit in the same list as the other enemies, so every weapon and spell works on them.
 // f.act is what they are doing and f.at is how long they have been doing it. The host decides, and everyone else follows along.
@@ -5438,7 +5789,7 @@ function updateBossDangers(dt) {
     s.r += s.speed * dt;
     if (dt > 0) for (let k = 0; k < 4; k++) { const a = Math.random() * 7; addSpark(V(s.x + Math.sin(a) * s.r, 0.05, s.z + Math.cos(a) * s.r), V(Math.sin(a) * 2, 1.3, Math.cos(a) * 2), new THREE.Color(0xd9c39a), 0.35, 4); }
     const d = Math.hypot(eyePos.x - s.x, eyePos.z - s.z);
-    if (!s.done && Math.abs(d - s.r) < 0.45) { s.done = true; if (!covered(s.x, s.z, eyePos.x, eyePos.z)) bossHurtsMe(s.hurt, V(s.x, 0.4, s.z)); }
+    if (!s.done && Math.abs(d - s.r) < 0.45) { s.done = true; if (feetAt < 0.2 && !covered(s.x, s.z, eyePos.x, eyePos.z)) bossHurtsMe(s.hurt, V(s.x, 0.4, s.z)); }
     if (s.r > s.far) shocks.splice(i, 1);
   }
   for (const [i, m] of lobMeshes.entries()) { const l = lobs[i], ring = markMeshes[i]; m.rock.visible = !!l && l.kind !== 1; m.fire.visible = !!l && l.kind === 1; ring.visible = !!l; if (!l) continue; ring.position.set(l.to.x, 0.03, l.to.z); ring.scale.setScalar(l.size * (1.5 - 0.5 * l.t / l.time)); ring.material.opacity = 0.35 + 0.5 * (l.t / l.time); }
@@ -5644,6 +5995,32 @@ function updateDummy(dt) { // the host looks after him
 
 // ===== MOVEMENT =====
 const forward = V(), right = V();
+let running = 0, runKey = false, strideAt = 0; // running goes from 0 to 1, so you speed up smoothly
+const walkSpeed = () => MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * (1 + (RUN_SPEED - 1) * running);
+// ----- Jumping -----
+let feetAt = 0, rising = 0, jumpHeld = false, wasJump = false; // feetAt: how high your feet are
+function groundUnder(x, z, feet) {
+  let y = 0;
+  for (const t of tables) if (t.height > y && feet > t.height - 0.12 && Math.abs(x - t.x) < t.hx + 0.1 && Math.abs(z - t.z) < t.hz + 0.1) y = t.height;
+  return y;
+}
+function updateJump(dt) {
+  const eye = camera.getWorldPosition(V()), ground = groundUnder(eye.x, eye.z, feetAt), standing = feetAt <= ground + 0.001 && rising <= 0;
+  if (jumpHeld && !wasJump && standing && knockedOut <= 0) {
+    rising = JUMP_SPEED; sound('gust', eyePos);
+    for (const side of SIDES) buzz(myHands[side], 0.3, 40);
+  }
+  wasJump = jumpHeld;
+  if (!standing || rising > 0) {
+    // Keep holding for a higher, floatier jump
+    rising -= GRAVITY * (jumpHeld && rising > 0 ? 0.62 : 1) * dt;
+    feetAt += rising * dt;
+    if (feetAt <= ground) { if (rising < -2) { burst(V(eye.x, ground + 0.05, eye.z), 0xb8a78c, 8, 1.2); sound('step', eyePos); } feetAt = ground; rising = 0; }
+  }
+  else feetAt = ground;
+  player.position.y = height + feetAt;
+  me.under = ground;
+}
 // x: left/right, y: forward/back (forward is negative, like a thumbstick)
 function movePlayer(x, y, dt) {
   const amount = Math.hypot(x, y);
@@ -5655,12 +6032,14 @@ function movePlayer(x, y, dt) {
   forward.normalize();
   right.crossVectors(forward, UP);
   const eye = camera.getWorldPosition(V()), goal = V().copy(eye);
-  goal.addScaledVector(forward, -y * MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt).addScaledVector(right, x * MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt);
-  keepOutOfTables(goal, 0.15);
+  goal.addScaledVector(forward, -y * walkSpeed() * dt).addScaledVector(right, x * walkSpeed() * dt);
+  keepOutOfTables(goal, 0.15, feetAt);
   // Never shove the view further than a normal step
-  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = MOVE_SPEED * mine().speed * (buffs.haste > 0 ? 1.75 : 1) * dt;
+  const step = V(goal.x - eye.x, 0, goal.z - eye.z), most = walkSpeed() * dt;
   if (step.length() > most) step.multiplyScalar(most / step.length());
   player.position.add(step);
+  strideAt += step.length();
+  if (strideAt > 1.15) { strideAt = 0; if (running > 0.5 && feetAt < 0.05) sound('step', eyePos); }
 }
 // Turns around the player's head, not the middle of the room
 function turnPlayer(radians) {
@@ -5678,17 +6057,21 @@ function turnPlayer(radians) {
 let height = 0;
 function setHeight(metres) {
   height = clamp(metres, -0.6, 0.8);
-  player.position.y = height;
+  player.position.y = height + feetAt;
   try { localStorage.setItem('vr-height', height.toFixed(3)); } catch {}
 }
 try { setHeight(Number(localStorage.getItem('vr-height')) || 0); } catch {}
 
-let readyToTurn = true, wasPressed = {};
+let readyToTurn = true, wasPressed = {}, stickHeld = 0;
 function updateVR(dt) {
   if (knockedOut > 0) return;
   const left = myHands.left, right = myHands.right;
   const lb = left.source?.gamepad?.buttons, rb = right.source?.gamepad?.buttons;
   const heightMode = !left.source?.hand && !!lb?.[4]?.pressed; // X
+  // Hold the left stick in to run. A quick click while standing still is a kick
+  const pushing = Math.hypot(left.input.x, left.input.y) > DEADZONE, clicked = left.input.kick && !left.source?.hand;
+  running = clamp(running + (clicked && pushing ? 1 : -1) * dt * 5, 0, 1);
+  if (clicked) { stickHeld += dt; if (pushing && stickHeld > 0.22) stickHeld = 9; }
   if (!left.input.wheel && !heightMode) movePlayer(left.input.x, left.input.y, dt);
 
   // Hold B or Y for that hand's spell wheel (or pinch: right middle finger, left ring finger)
@@ -5698,10 +6081,14 @@ function updateVR(dt) {
     if (!hand.input.wheel && hand.wasWheel) { closeWheel(hand); if (hand === right) readyToTurn = false; }
     hand.wasWheel = hand.input.wheel;
   }
-  if (left.input.kick && !left.wasKick) kick();
+  if (left.source?.hand ? left.input.kick && !left.wasKick : left.wasKick && !left.input.kick && stickHeld < 0.35) kick();
+  if (!clicked) stickHeld = 0;
   left.wasKick = left.input.kick;
 
-  const turn = right.input.wheel ? 0 : right.input.x;
+  // Hold the right stick up to jump
+  const up = right.source?.hand || right.input.wheel || right.wasWheel ? 0 : -right.input.y;
+  jumpHeld = up > (jumpHeld ? 0.4 : 0.65) && (jumpHeld || Math.abs(right.input.x) < 0.6);
+  const turn = right.input.wheel || jumpHeld ? 0 : right.input.x;
   if (readyToTurn && Math.abs(turn) > 0.7) { turnPlayer(-Math.sign(turn) * rad(SNAP_TURN)); readyToTurn = false; }
   else if (Math.abs(right.input.x) < 0.3) readyToTurn = true;
 
@@ -5819,6 +6206,10 @@ function updatePlayer(dt) {
       if (gripping && !hand.wasGripping && knockedOut <= 0) tryGrab(hand);
       if (!gripping && hand.wasGripping) { letGo(hand); letGoFighter(hand); }
       hand.wasGripping = gripping;
+      // A little buzz when you are close enough to put it away
+      const near = hand.held && holsterNear(hand);
+      if (near && near !== hand.near) buzz(hand, 0.35, 35);
+      hand.near = near;
       // A small light shows what you would pull towards you
       const far = !gripping && !hand.held && !hand.reading && trigger < 0.3 && !nearestObject(hand) && aimedObject(hand.pos, pointing(hand), PULL_REACH, 0.97);
       if (far) { hand.aim.visible = true; hand.aim.position.copy(far.pos).add(V(0, far.ext.y + 0.07, 0)); }
@@ -5837,7 +6228,7 @@ function updatePlayer(dt) {
   updateFusion(dt);
   lastSpot.copy(player.position);
 
-  poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw), yaw: myYaw, headQuat, hands: myHands }, dt);
+  poseCharacter(me, { ...bodyFromHead(eye, headQuat, myYaw, feetAt), yaw: myYaw, headQuat, hands: myHands }, dt);
   if (inVR || viewMode === 0) { me.head.scale.setScalar(0.0001); me.neck.scale.setScalar(0.0001); }
   me.mouth.scale.set(1.2, 0.001, 0.6);
   setEyes(me, knockedOut > 0 ? 'x' : performance.now() % 4300 < 120 ? 'shut' : 'open');
@@ -5917,13 +6308,13 @@ function removeFriend(id) {
 function myPose() {
   const headQuat = camera.getWorldQuaternion(Q());
   const hold = (h) => h.held || h.wasGripping ? 1 : 0;
-  return [...pack(eyePos), ...pack(headQuat), ...pack(myHands.left.pos), ...pack(myHands.left.quat), ...pack(myHands.right.pos), ...pack(myHands.right.quat), r3(myYaw), Math.round(myHealth), hold(myHands.left), hold(myHands.right), me.kick > 0 ? 1 : 0, myClass];
+  return [...pack(eyePos), ...pack(headQuat), ...pack(myHands.left.pos), ...pack(myHands.left.quat), ...pack(myHands.right.pos), ...pack(myHands.right.quat), r3(myYaw), Math.round(myHealth), hold(myHands.left), hold(myHands.right), me.kick > 0 ? 1 : 0, myClass, r3(feetAt)];
 }
 function readPose(f, a) {
-  if (!numbers(a, 27)) return;
+  if (!numbers(a, 28)) return;
   setFriendClass(f, a[26]);
   const at = (i) => ({ pos: vec(a.slice(i, i + 3)), quat: quatOf(a.slice(i + 3, i + 7)) });
-  const goal = { head: at(0), left: at(7), right: at(14), yaw: a[21], fists: { left: a[23], right: a[24] } };
+  const goal = { head: at(0), left: at(7), right: at(14), yaw: a[21], air: clamp(a[27], 0, 4), fists: { left: a[23], right: a[24] } };
   if (!goal.head.quat || !goal.left.quat || !goal.right.quat) return;
   if (a[25] && !f.kicking) f.body.kick = 1;
   f.kicking = !!a[25];
@@ -5942,11 +6333,12 @@ function sendUpdate() {
     const p = [[0, ...myPose()]];
     for (const f of friends.values()) if (f.goal) {
       const g = f.goal;
-      p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls]);
+      p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls, r3(g.air)]);
     }
     tellAll({
       t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type, rules.dummy ? 1 : 0], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
+      k: fighters.flatMap((f, i) => f.state !== 'off' && !f.boss && f.body.cuts?.length ? [[i, ...f.body.cuts.flat()]] : []),
       e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
   }
@@ -5955,6 +6347,7 @@ const roster = () => ({ t: 'names', n: [[0, myName, myLook], ...[...friends.valu
 function shareLook() { if (net.mode === 'host') tellAll(roster()); else send({ t: 'look', l: myLook }); }
 
 // ----- What gets received -----
+const cutFrom = (a) => numbers(a, 3) ? [clamp(a[0], 0, 1), clamp(a[1], -0.7, 0.7), clamp(a[2], -0.7, 0.7)] : undefined;
 function hostHears(id, m) {
   const f = friends.get(id);
   if (!f || !m || typeof m !== 'object') return;
@@ -5962,7 +6355,7 @@ function hostHears(id, m) {
   const o = Number.isInteger(m.id) ? objects[m.id] : null, e = Number.isInteger(m.e) ? fighters[m.e] : null;
   if (m.t === 'p') {
     readPose(f, m.p);
-    if (Array.isArray(m.o)) for (const x of m.o.slice(0, 5)) {
+    if (Array.isArray(m.o)) for (const x of m.o.slice(0, 6)) {
       const held = numbers(x, 8) && objects[x[0]], q = held && quatOf(x.slice(4, 8));
       if (q && held.holder === id) { held.net.pos.set(x[1], x[2], x[3]); held.net.quat.copy(q); }
     }
@@ -5983,13 +6376,13 @@ function hostHears(id, m) {
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
-    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127 }); if (!(m.f & PIERCE)) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
+    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127, cut: cutFrom(m.a) }); if (!(m.f & PIERCE)) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
   else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && !e.boss && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
     if (blade ? blade.weapon?.point && blade.holder === id : m.item === undefined) addHold(e, { who: id, side: m.side, part: m.part, item: blade ? m.item : null, pull: V() });
   } else if (m.t === 'free' && e && SIDES.includes(m.side)) { if (!Number.isInteger(m.item)) dropCarried(id, m.side, vec(m.v)); dropHold(e, id, m.side, Number.isInteger(m.item) ? m.item : null, vec(m.v) && vec(m.v).length() < 12 ? vec(m.v) : null); }
-  else if (m.t === 'sever' && e && LIMBS[m.z] && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) { const v = vec(m.v); sever(e, m.z, v ? v.normalize() : V(0, 0, 1)); }
+  else if (m.t === 'sever' && e && LIMBS[m.z] && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) { const v = vec(m.v); sever(e, m.z, v ? v.normalize() : V(0, 0, 1), cutFrom(m.a)); }
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
   else if (m.t === 'hole' && e) { if (hearHole(m)) tellAll(m, id); }
   else if (m.t === 'look') { if (performance.now() - (f.dressed || -9e9) > 300) { f.dressed = performance.now(); addFriend(id, f.name, m.l); tellAll(roster()); } }
@@ -6074,19 +6467,21 @@ function clientHears(m) {
       if (!numbers(x, 15)) return;
       if (i && x[14] !== f.typeId && kits[x[14]]) { setType(f, x[14]); f.state = 'off'; }
       const limp = ['rag', 'down', 'ko'].includes(state);
-      if (limp && !numbers(x, 60)) return;
-      if (f.state === 'off') { f.body.cut = 0; f.armed = !!f.kind; f.body.blend = 0; f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
+      if (limp && !numbers(x, 15 + JOINTS * 3)) return;
+      if (f.state === 'off') { healBody(f.body); f.armed = !!f.kind; f.body.blend = 0; f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
       if (state !== f.state || Math.abs(f.t - x[1]) > 0.2) f.t = x[1];
       if (x[10] > f.stagger + 0.3) f.body.blink = 0.35;
       f.state = state;
       f.swings = x[11];
       if (limp) {
-        const spots = Array.from({ length: 15 }, (_, n) => V(x[15 + n * 3], x[16 + n * 3], x[17 + n * 3]).multiplyScalar(0.01));
+        const spots = Array.from({ length: JOINTS }, (_, n) => V(x[15 + n * 3], x[16 + n * 3], x[17 + n * 3]).multiplyScalar(0.01));
         if (!f.net) spots.forEach((p, n) => { if (!f.body.j[n].lengthSq()) f.body.j[n].copy(p); });
         f.net = spots;
-      } else if (f.net) { f.net = null; if (state === 'getup') saveForBlend(f.body); }
-      for (let zone = LIMBS.length - 1; zone; zone--) if (x[12] & LIMBS[zone].bit && !(f.body.cut & LIMBS[zone].bit)) cutOff(f, zone, V(f.lean.x, 0, f.lean.z));
-      f.body.cut = x[12];
+      } else if (f.net) { f.net = null; if (state === 'getup') { f.yaw = wayUp(f); saveForBlend(f.body, 0.45); } }
+      // Copy the same cuts, in the same order
+      const cuts = Array.isArray(m.k) ? (m.k.find((c) => numbers(c, 5) && c[0] === i) || [i]).slice(1) : [];
+      if (cuts.length / 4 < f.body.cuts.length) healBody(f.body);
+      for (let n = f.body.cuts.length * 4; n + 3 < cuts.length; n += 4) if (!LIMBS[cuts[n]] || !cutOff(f, cuts[n], V(f.lean.x, 0, f.lean.z), [cuts[n + 1], cuts[n + 2], cuts[n + 3]])) f.body.cuts.push(cuts.slice(n, n + 4));
       if (!(x[13] & 1)) dropWeapon(f); else f.armed = !!f.kind;
       if (!(x[13] & 2)) dropShield(f); else f.guard = 60;
       f.goal = { x: x[2], z: x[3], yaw: x[4], lx: x[5], lz: x[6], hx: x[7], hz: x[8], twist: x[9], stagger: x[10] };
@@ -6205,7 +6600,7 @@ function updateNet(dt) {
     // Friends who are beaten fall over with X eyes until they come back
     if (f.health <= 0) {
       if (!f.doll) {
-        f.doll = { id: 0, body: f.body, flop: Array.from({ length: 15 }, () => V((Math.random() - 0.5) * 1.5, 0.5, (Math.random() - 0.5) * 1.5)), holds: [], lift: 0, pos: V(), neck: V(), headPos: V() };
+        f.doll = { id: 0, body: f.body, flop: Array.from({ length: JOINTS }, () => V((Math.random() - 0.5) * 1.5, 0.5, (Math.random() - 0.5) * 1.5)), holds: [], lift: 0, pos: V(), neck: V(), headPos: V() };
         for (const p of f.body.j) if (!p.lengthSq()) p.copy(f.now.head.pos);
       }
       stepRagdoll(f.doll, dt / 2); stepRagdoll(f.doll, dt / 2);
@@ -6216,7 +6611,7 @@ function updateNet(dt) {
     }
     if (f.doll) { f.doll = null; f.body.feet.left.ready = f.body.feet.right.ready = false; f.body.lastHip = null; }
     blinkEyes(f.body, performance.now() % 3900 < 120);
-    poseCharacter(f.body, { ...bodyFromHead(f.now.head.pos, f.now.head.quat, f.yaw), yaw: f.yaw, headQuat: f.now.head.quat, hands: f.now }, dt);
+    poseCharacter(f.body, { ...bodyFromHead(f.now.head.pos, f.now.head.quat, f.yaw, f.air = (f.air || 0) + (g.air - (f.air || 0)) * k), yaw: f.yaw, headQuat: f.now.head.quat, hands: f.now }, dt);
     for (const side of SIDES) { const c = g.fists[side] ? 0.9 : 0.2; curlFingers(f.body.arms[side].hand, [c, c, c, c, c], dt); }
     f.tag.position.copy(f.body.head.position).add(V(0, 0.3, 0));
   }
@@ -6250,7 +6645,7 @@ function resetAll() {
 }
 
 // ===== COMPUTER AND PHONE CONTROLS (for playing without a headset) =====
-const refreshButtons = () => { $('grab').textContent = myHands.right.held ? 'Throw' : myGear().some(({ o }) => o.heldBy?.holster) ? 'Draw' : 'Grab'; };
+const refreshButtons = () => { $('stow').hidden = !myHands.right.held?.weapon; $('grab').textContent = myHands.right.held ? 'Throw' : Object.values(holsters).some((h) => h.held) ? 'Draw' : 'Grab'; };
 const typing = () => !$('menu').hidden;
 let castRest = 0;
 function screenGrab() {
@@ -6262,6 +6657,13 @@ function screenGrab() {
     if (o) take(hand, o);
   }
   refreshButtons();
+}
+// Puts what you are holding on your hip or back
+function screenStow() {
+  const hand = myHands.right, o = hand.held, h = o?.weapon && !hand.stab && freeHolster(o);
+  if (renderer.xr.isPresenting || knockedOut > 0 || !h) return;
+  hand.points = null;
+  putAway(o, h); sound('clang', eyePos);
 }
 function screenAttack() {
   if (renderer.xr.isPresenting || knockedOut > 0) return;
@@ -6323,6 +6725,10 @@ on('invite', async () => {
   catch { $('status').textContent = 'Send this link: ' + link; }
 });
 on('kick', kick);
+on('stow', screenStow);
+let jumpButton = false;
+$('jump').addEventListener('pointerdown', (e) => { jumpButton = true; try { $('jump').setPointerCapture(e.pointerId); } catch {} });
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) $('jump').addEventListener(end, () => { jumpButton = false; });
 on('book', () => { // walk up to the book and look down at it
   closeMenu();
   viewMode = 0;
@@ -6390,9 +6796,10 @@ if (/^#[A-Z0-9]{5}$/i.test(location.hash)) {
 }
 
 const keys = new Set();
-const KEYS = { KeyE: screenGrab, KeyF: screenAttack, KeyQ: screenCast, KeyC: () => kick(), KeyX: nextSpell, KeyG: hitGong, KeyR: resetAll, KeyT: () => toggleSlow(), KeyV: () => { viewMode = (viewMode + 1) % 3; }, Minus: () => changeHeight(-0.05), Equal: () => changeHeight(0.05) };
+const KEYS = { KeyE: screenGrab, KeyF: screenAttack, KeyQ: screenCast, KeyC: () => kick(), KeyH: screenStow, KeyX: nextSpell, KeyG: hitGong, KeyR: resetAll, KeyT: () => toggleSlow(), KeyV: () => { viewMode = (viewMode + 1) % 3; }, Minus: () => changeHeight(-0.05), Equal: () => changeHeight(0.05) };
 addEventListener('keydown', (e) => {
   if (typing()) { if (e.code === 'Escape') closeMenu(); return; }
+  if (e.code === 'Space') e.preventDefault(); // do not press whichever button was used last
   if (e.repeat) return;
   keys.add(e.code);
   if (/^Digit[1-8]$/.test(e.code)) chooseSpell(Number(e.code[5]) - 1);
@@ -6442,10 +6849,13 @@ canvas.addEventListener('pointercancel', endPointer);
 
 function updateScreen(dt) {
   castRest -= dt;
-  if (typing()) { keys.clear(); return; }
+  if (typing()) { keys.clear(); jumpHeld = false; return; }
   const down = (...codes) => codes.some((c) => keys.has(c)) ? 1 : 0;
   const x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
   const y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp');
+  // Shift runs, and so does dragging a long way on a phone
+  running = clamp(running + (down('ShiftLeft', 'ShiftRight') || Math.hypot(touchStick.x, touchStick.y) > 1.7 ? 1 : -1) * dt * 5, 0, 1);
+  jumpHeld = !!down('Space') || jumpButton;
   movePlayer(x + touchStick.x, y + touchStick.y, dt);
 }
 
@@ -6518,13 +6928,14 @@ function updateText(dt) {
     : waveOn ? 'Wave ' + wave + ': ' + left + (left === 1 ? ' enemy' : ' enemies') + ' left'
     : nextWave > 0 ? (wave ? 'Wave ' + wave + ' cleared! Next one in ' : 'First wave in ') + Math.ceil(nextWave) : 'Hit the gong or use the book to start';
   const names = [myName, ...[...friends.values()].map((f) => f.name)].join(', ');
-  drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Hold trigger with an empty hand: make a spell', 'Bring two spells together to mix them', 'Hold B or Y: spell wheel   Left stick click: kick']);
+  drawBoard([map.name, news, net.mode === 'solo' ? 'Playing alone' : 'Room ' + net.code + ': ' + names, 'Grip: grab things or enemies, or pull what you point at', 'Hold trigger with an empty hand: make a spell', 'Bring two spells together to mix them', 'Hold B or Y: spell wheel   Left stick: hold in to run, click to kick', 'Right stick up: jump   Let go at your hip or back: holster']);
   help.textContent = news + (net.mode === 'solo' ? '' : ' · Room ' + net.code);
-  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, 1-8 spells, tap the book';
+  if (!TOUCH && !waveOn && knockedOut <= 0) help.textContent += ' · WASD move, drag to look, E grab, F attack, C kick, Q cast, Shift run, Space jump, H holster, 1-8 spells, tap the book';
 }
 function update(dt) {
   if (renderer.xr.isPresenting) updateVR(dt);
   else updateScreen(dt);
+  updateJump(dt);
   updatePlayer(dt);
   // Slow motion slows the world, but not you
   slowTime = net.mode === 'solo' ? Math.max(0, slowTime - dt) : 0;
