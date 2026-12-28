@@ -102,7 +102,7 @@ const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const RUN_SPEED    = 1.9;   // how many times faster running is
 const JUMP_SPEED   = 3.9;   // how hard you jump off the ground, in metres per second
-const GAME_VERSION = 20;     // everyone in a room needs the same version
+const GAME_VERSION = 21;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -847,9 +847,9 @@ function headSize(y) {
 const FACE_ROWS = [-0.119, -0.113, -0.106, -0.099, -0.092, -0.085, -0.0795, -0.0755, -0.072, -0.069, -0.067, -0.065, -0.062, -0.058, -0.053, -0.048, -0.0435, -0.039, -0.034, -0.028, -0.021, -0.014, -0.008, -0.003, 0.002, 0.007, 0.012, 0.017, 0.022, 0.028, 0.036, 0.048, 0.064, 0.082, 0.098, 0.11, 0.118, 0.1225];
 
 // One eyebrow, thicker towards the nose. It can move, so it is made around its own middle
-function browParts(s, lady, material, g, x0 = 0, y0 = 0, z0 = 0) {
+function browParts(s, lady, material, g, x0 = 0, y0 = 0, z0 = 0, thick = 1) {
   for (let i = 0; i < 4; i++) {
-    const hair = part(capsule(0.0042 - i * 0.0006, 0.009), material, g);
+    const hair = part(capsule((0.0042 - i * 0.0006) * thick, 0.009), material, g);
     hair.position.set(s * (0.0165 + i * 0.0084) - x0, 0.0305 + [0, 0.0028, 0.0038, 0.0014][i] - (lady ? 0 : 0.001) - y0, -0.0995 + [0, 0.0015, 0.005, 0.0115][i] + (lady ? 0.003 : 0) - z0);
     hair.rotation.z = Math.PI / 2 + s * [0.3, 0.16, -0.12, -0.42][i]; hair.rotation.y = -s * [0.05, 0.2, 0.42, 0.62][i];
     hair.scale.x = lady ? 0.75 : 1.4;
@@ -860,7 +860,7 @@ function makeHead(look, m, moving = false) {
   const skull = new THREE.Group();
   const add = (geometry, material, x = 0, y = 0, z = 0) => { const p = part(geometry, material, skull); p.position.set(x, y, z); return p; };
   const lady = look.female ? 1 : 0, nose = (look.nose ?? 1) * (lady ? 0.55 : 0.78), jaw = (look.jaw ?? 1) * (lady ? 0.2 : 0.9);
-  const lipColor = new THREE.Color(look.skin).lerp(new THREE.Color(lady ? 0xb02f3c : 0x9c3a36), lady ? 0.68 : 0.32), red = new THREE.Color(0xc2553f), dark = new THREE.Color(look.skin).multiplyScalar(0.5), hairColor = new THREE.Color(look.hair), paintColor = new THREE.Color(look.warpaint ?? 0);
+  const lipColor = new THREE.Color(look.skin).lerp(new THREE.Color(lady ? 0xb02f3c : 0x9c3a36), lady ? 0.68 : 0.32), red = new THREE.Color(0xc2553f), dark = new THREE.Color(look.skin).multiplyScalar(0.5), hairColor = new THREE.Color(look.hair), paintColor = new THREE.Color(look.warpaint ?? 0), makeup = new THREE.Color(look.makeup ?? 0);
   const face = sculpt(FACE_ROWS.map((y) => [y, ...headSize(y)]), {
     n: detail ? 44 : 30, front: 0.42, color: look.skin,
     move(p) {
@@ -872,12 +872,12 @@ function makeHead(look, m, moving = false) {
       const t = (0.018 - y) / 0.057;
       if (t > 0 && t < 1.2) {
         const tall = t < 0.9 ? 0.004 + 0.0205 * t ** 1.35 : Math.max(0, 0.0218 * (1 - ((t - 0.9) / 0.3) ** 1.5));
-        p.z -= tall * nose * Math.exp(-((x / (0.0085 + 0.0065 * Math.min(1, t))) ** 2)) * ease(-0.1, 0.75, t);
+        p.z -= tall * nose * Math.exp(-((x / ((0.0085 + 0.0065 * Math.min(1, t)) * (look.noseWide ?? 1))) ** 2)) * ease(-0.1, 0.75, t);
       }
-      let push = 0.004 * nose * bump(ax, y, 0.012, -0.0385, 0.007, 0.0065); // sides of the nose
+      let push = 0.004 * nose * bump(ax, y, 0.012 * (look.noseWide ?? 1), -0.0385, 0.007 * (look.noseWide ?? 1), 0.0065); // sides of the nose
       push -= 0.0095 * bump(ax, y, 0.0335, 0.004, 0.0185, 0.0165); // eye sockets
       push += (lady ? 0.001 : 0.004) * bump(ax, y, 0.027, 0.031, 0.021, 0.008); // brow
-      push += 0.0065 * bump(ax, y, 0.042, -0.032, 0.02, 0.018); // round cheeks
+      push += 0.0065 * (look.cheeks ?? 1) * bump(ax, y, 0.042, -0.032, 0.02, 0.018); // round cheeks
       push += (lady ? 0.0062 : look.lips ? 0.006 : 0.0045) * bump(x, y, 0, -0.0625, 0.0165, 0.0036); // lips
       push += (lady ? 0.0072 : look.lips ? 0.0078 : 0.0058) * bump(x, y, 0, -0.0722, 0.0145, 0.0042);
       push -= 0.0035 * bump(x, y, 0, -0.067, 0.021, 0.0017);
@@ -894,7 +894,11 @@ function makeHead(look, m, moving = false) {
       c.lerp(lipColor, clamp(1.25 * bump(x, y, 0, -0.0675, 0.0185, 0.0078), 0, 1));
       c.lerp(dark, 0.6 * bump(x, y, 0, -0.067, 0.019, 0.0015));
       if (look.stubble) c.lerp(hairColor, 0.3 * ease(-0.045, -0.07, y) * (1 - bump(x, y, 0, -0.067, 0.018, 0.008)));
-      if (look.warpaint && bump(ax, y, 0.032, 0.002, 0.026, 0.0085) > 0.35) c.lerp(paintColor, 0.85);
+      if (look.freckles) c.lerp(dark, 0.42 * bump(ax, y, 0.03, -0.026, 0.024, 0.014) * (Math.sin(x * 900 + y * 310) * Math.sin(y * 1100 - x * 270) > 0.15 ? 1 : 0));
+      if (look.makeup) c.lerp(makeup, 0.75 * bump(ax, y, 0.0345, 0.017, 0.018, 0.008));
+      if (look.age) c.lerp(dark, look.age * (0.38 * bump(ax, y, 0.031 + (-0.05 - y) * 0.25, -0.05, 0.004, 0.018) + 0.3 * bump(ax, y, 0.034, -0.014, 0.017, 0.0045) + 0.24 * bump(0, y, 0, 0.055, 1, 0.003) + 0.2 * bump(0, y, 0, 0.068, 1, 0.003)));
+      const paintHere = [bump(ax, y, 0.032, 0.002, 0.026, 0.0085) > 0.35, ax > 0.026 && ax < 0.07 && (Math.abs(y + 0.022) < 0.0045 || Math.abs(y + 0.038) < 0.0045), ax < 0.009 && (y < -0.066 || y > 0.03), x > 0][look.paintKind ?? 0];
+      if (look.warpaint && paintHere) c.lerp(paintColor, look.paintKind === 3 ? 0.6 : 0.85);
     },
   });
   add(face, m.skin);
@@ -902,7 +906,7 @@ function makeHead(look, m, moving = false) {
   for (const s of [-1, 1]) {
     const ear = add(sculpt([[-0.029, 0.003, 0.004, -0.006], [-0.023, 0.0055, 0.008, -0.004], [-0.008, 0.006, 0.0125, 0], [0.01, 0.0065, 0.017, 0.003], [0.022, 0.006, 0.0145, 0.004], [0.03, 0.003, 0.006, 0.004]], { n: 14, color: look.skin, tint: (p, c) => c.lerp(dark, 0.55 * bump(p.z, p.y, 0.001, 0.004, 0.007, 0.012)) }), m.skin, s * 0.0725, -0.012, 0.008);
     ear.rotation.y = s * 0.35; ear.rotation.z = -s * 0.12;
-    if (!moving) browParts(s, lady, m.hair, skull);
+    if (!moving) browParts(s, lady, m.hair, skull, 0, 0, 0, look.brow ?? 1);
   }
   // Hair follows the shape of the head, starting at the hairline
   const shell = (bottom, top, thick, n, rows, wave) => {
@@ -928,6 +932,32 @@ function makeHead(look, m, moving = false) {
     for (const [x, long, rz] of [[-0.05, 0.034, -0.5], [-0.03, 0.036, -0.65], [-0.008, 0.034, -0.75], [0.016, 0.032, -0.8], [0.038, 0.03, -0.6]]) lock(x, 0.071, -0.1 + x * x * 9, long, 0.013, Math.PI, rz); // fringe
     for (const s of [-1, 1]) add(capsule(0.007, 0.03), m.hair, s * 0.067, -0.024, -0.012).scale.set(0.7, 1, 1.4); // sideburns
   }
+  else if (look.style === 'bob') shell((b) => line(b) - 0.052 * ease(0.33, 0.5, b), 0.122, (b, v) => 0.013 + 0.012 * b, n, 12, 0.16);
+  else if (look.style === 'buzz') shell(line, 0.121, () => 0.0018, n, 8, 0.1);
+  else if (look.style === 'receding') shell((b) => line(b) + 0.036 * ease(0.42, 0.15, b), 0.121, (b, v) => 0.006, n, 9, 0.3);
+  else if (look.style === 'afro') shell((b) => line(b) - 0.018 * ease(0.4, 0.6, b), 0.122, (b, v, t) => 0.036 + 0.004 * Math.sin(t * 7) * Math.sin(v * 14), n, 14, 0.12);
+  else if (look.style === 'curly') {
+    shell(line, 0.122, () => 0.009, n, 9, 0.5);
+    const curl = new THREE.SphereGeometry(1, 6, 4);
+    for (let i = 0; i < 34; i++) { const u = (i + 0.5) / 34, up = 1 - u * 1.12, a = i * 2.39996, r = Math.sqrt(Math.max(0, 1 - up * up)), x = Math.sin(a) * r, z = Math.cos(a) * r, b = (1 + z) / 2, y = 0.03 + up * 0.095; if (y < line(b) + 0.004) continue; const s = 0.017 + 0.005 * Math.sin(i * 5.3), q = add(curl, m.hair, x * 0.078, y, 0.006 + z * 0.1); q.scale.set(s, s, s); }
+  }
+  else if (look.style === 'topknot') { shell((b) => line(b) + 0.03, 0.122, () => 0.0065, n, 10, 0.35); add(ball(0.024), m.hair, 0, 0.142, 0.022).scale.set(1, 1.1, 1); add(new THREE.TorusGeometry(0.0135, 0.0045, 6, 12), m.leather, 0, 0.122, 0.021).rotation.x = Math.PI / 2; }
+  else if (look.style === 'quiff') { // short at the sides, swept up at the front
+    shell(line, 0.122, (b, v) => 0.004 + 0.008 * v, n, 10, 0.35);
+    for (let i = 0; i < 7; i++) { const x = (i - 3) * 0.0155, l = add(loft([[0, 0.013, 0.014], [0.026, 0.0125, 0.012], [0.05 - Math.abs(i - 3) * 0.004, 0.002, 0.003]], 7), m.hair, x, 0.092 - x * x * 5, -0.062 + x * x * 7); l.rotation.set(-0.35, 0, -x * 9); }
+    for (let i = 0; i < 5; i++) { const x = (i - 2) * 0.018, l = add(loft([[0, 0.014, 0.015], [0.024, 0.012, 0.013], [0.042, 0.002, 0.003]], 7), m.hair, x, 0.112 - x * x * 6, -0.028); l.rotation.set(0.25, 0, -x * 9); }
+  }
+  else if (look.style === 'sideshave') shell((b, t) => line(b) - (Math.sin(t) > 0 ? 0.075 * ease(0.33, 0.5, b) : 0), 0.122, (b, v, t) => 0.0022 + 0.017 * ease(-0.25, 0.25, Math.sin(t) + v * 0.55), n, 13, 0.25);
+  else if (look.style === 'puffs') { shell(line, 0.122, () => 0.006, n, 10, 0.3); for (const s of [-1, 1]) { add(ball(0.036), m.hair, s * 0.061, 0.118, 0.026); add(new THREE.TorusGeometry(0.018, 0.005, 6, 12), m.trim, s * 0.047, 0.098, 0.022).rotation.set(Math.PI / 2, s * 0.7, 0); } }
+  else if (look.style === 'locs') {
+    shell(line, 0.122, () => 0.01, n, 10, 0.9);
+    for (let i = 0; i < 19; i++) { const t = (i - 9) / 9 * 2.05, x = Math.sin(t), z = Math.cos(t), long = 0.13 + 0.03 * Math.sin(i * 2.7) - 0.02 * Math.abs(i - 9) / 9, l = add(loft([[-long, 0.0045], [-long + 0.012, 0.0085], [-long * 0.5, 0.0092], [0.012, 0.0085], [0.02, 0.003]], 6), i % 5 ? m.hair : m.hair, x * 0.077, 0.045 - 0.012 * (1 - z), 0.006 + z * 0.1); l.rotation.set(-z * 0.1, 0, x * 0.13); if (i % 5 === 2) add(new THREE.TorusGeometry(0.009, 0.003, 5, 8), m.gold, x * 0.087, 0.045 - long * 0.7, 0.008 + z * 0.112).rotation.x = Math.PI / 2; }
+  }
+  else if (look.style === 'ponytail' || look.style === 'tail') { // 'tail' is just the part that shows under a helmet
+    if (look.style === 'ponytail') { shell(line, 0.122, () => look.hat ? 0.002 : 0.0065, n, 12, 0.35); add(new THREE.TorusGeometry(0.0145, 0.005, 6, 12), m.leather, 0, 0.066, 0.112).rotation.x = -0.35; }
+    add(sculpt([[-0.17, 0.002], [-0.14, 0.012], [-0.07, 0.021, 0.017], [0.0, 0.022, 0.018], [0.045, 0.016, 0.015], [0.07, 0.011, 0.012], [0.08, 0.004]], { n: 10, rows: 14, color: look.hair, move: (p, t) => { if (look.style === 'tail') p.y -= 0.055; p.z += 0.113 + 0.026 * bump(0, p.y, 0, 0.02, 1, 0.06) - 0.006 * ease(-0.02, -0.17, p.y); p.x += 0.0025 * Math.sin(t * 5) + 0.006 * Math.sin(p.y * 28); }, tint: (p, c, t) => c.multiplyScalar(0.86 + 0.2 * (0.5 + 0.5 * Math.sin(t * 6 + p.y * 20))) }), m.hair);
+  }
+  else if (look.style === 'plait') { shell(line, 0.122, () => 0.0065, n, 12, 0.35); const knot = new THREE.SphereGeometry(1, 8, 5); for (let i = 0; i < 10; i++) { const s = 0.0195 - i * 0.0011; add(knot, m.hair, i % 2 ? 0.004 : -0.004, 0.04 - i * 0.022, 0.116 - 0.012 * ease(2, 9, i)).scale.set(s, s * 1.05, s * 0.85); } add(new THREE.TorusGeometry(0.0085, 0.004, 6, 10), m.gold, 0, -0.168, 0.104).rotation.x = Math.PI / 2; }
   else if (look.style === 'bun') { shell(line, 0.122, () => 0.006, n, 12, 0.3); add(ball(0.03), m.hair, 0, 0.075, 0.098).scale.set(1, 0.9, 0.85); add(new THREE.TorusGeometry(0.019, 0.005, 6, 14), m.trim, 0, 0.068, 0.082).rotation.x = 0.5; }
   else if (look.style !== 'bald' && !look.helm) shell(line, 0.122, (b, v) => 0.0085 + 0.006 * v * (1 - b), n, detail ? 12 : 9, 0.42);
   if (look.style === 'mohawk') for (let i = 0; i < 9; i++) { const a = -0.95 + i * 0.3, spike = add(loft([[0, 0.009, 0.016], [0.03, 0.007, 0.013], [0.058, 0.001, 0.003]], 8), m.hair, 0, 0.02 + Math.cos(a) * 0.1, 0.008 + Math.sin(a) * 0.1); spike.rotation.x = a; }
@@ -936,7 +966,7 @@ function makeHead(look, m, moving = false) {
     const long = look.beard, g = sculpt(Array.from({ length: 12 }, (_, i) => [i / 11, 1, 1]), { n: n, front: 0.3, color: look.hair,
       move(p, t, v) {
         const turn = Math.abs(Math.atan2(Math.sin(t), -Math.cos(t))), top = turn < 0.32 ? -0.083 : -0.083 + 0.075 * ease(0.32, 1.3, turn), y = -0.121 + (top + 0.121) * v;
-        const [rx, rz, cz] = headSize(Math.max(y, -0.113)), gone = ease(1.75, 1.45, turn), fat = (0.0125 * Math.min(1, (1 - v) * 4 + 0.12) * (1 + 0.3 * Math.sin(t * 13 + v * 5)) + 0.0065 * bump(turn, y, 0, -0.1, 0.5, 0.02)) * gone - 0.006 * (1 - gone);
+        const [rx, rz, cz] = headSize(Math.max(y, -0.113)), gone = (look.goatee ? ease(0.62, 0.42, turn) : ease(1.75, 1.45, turn)), fat = (0.0125 * Math.min(1, (1 - v) * 4 + 0.12) * (1 + 0.3 * Math.sin(t * 13 + v * 5)) + 0.0065 * bump(turn, y, 0, -0.1, 0.5, 0.02)) * gone - 0.006 * (1 - gone);
         p.set((rx + fat) * Math.sin(t), y - (1 - v) * (1 - v) * long * 0.05 * ease(1.2, 0.2, turn), cz + (rz + fat) * Math.cos(t) - (1 - v) * long * 0.006 * ease(1, 0.2, turn));
       },
       tint: (p, c, t, v) => c.multiplyScalar(0.84 + 0.22 * (0.5 + 0.5 * Math.sin(t * 13 + v * 5))),
@@ -944,7 +974,13 @@ function makeHead(look, m, moving = false) {
     add(g, m.hair);
     for (const s of [-1, 1]) { const tash = add(capsule(0.0062, 0.018), m.hair, s * 0.0125, -0.0572, -0.099); tash.rotation.z = Math.PI / 2 - s * 0.32; tash.rotation.y = -s * 0.3; }
   }
-  if (look.hat === 'band') { add(loft([[0.036, 0.08, 0.1, 0.004], [0.038, 0.094, 0.1155, 0.005], [0.058, 0.0925, 0.114, 0.006], [0.06, 0.08, 0.1, 0.006]], 30), m.red); for (const s of [-1, 1]) { const end = add(new THREE.BoxGeometry(0.022, 0.085, 0.005), m.red, 0.012 * s, -0.005, 0.124); end.rotation.set(-0.25, 0, s * 0.3); } }
+  if (look.tash) for (const s of [-1, 1]) { const t = add(loft([[0, 0.0075, 0.006], [0.014, 0.0075, 0.006], [0.028, 0.0045, 0.004], [0.036, 0.001, 0.001]], 8), m.hair, s * 0.002, -0.0545, -0.1); t.rotation.set(0, 0, -s * 1.75); t.rotation.y = s * 0.35; }
+  // The little things that make a face someone's own
+  if (look.scar) { const s = look.scar, pink = paint(new THREE.Color(look.skin).lerp(new THREE.Color(0xc4574a), 0.55)); for (const [x, y, z, h] of [[0.046, 0.038, -0.0865, 0.011], [0.043, -0.03, -0.0875, 0.016]]) { const line = add(capsule(0.0019, h), pink, s * x, y, z); line.rotation.set(0, 0, s * 0.28); } }
+  if (look.patch) { const s = look.patch, black = paint(0x1d1a1a); const cup = add(ball(0.0225), black, s * 0.0335, 0.005, -0.077); cup.scale.set(1.05, 1, 0.62); const strap = add(loft([[-0.003, 0.076, 0.096, 0.004], [-0.002, 0.0785, 0.0985, 0.004], [0.002, 0.0785, 0.0985, 0.004], [0.003, 0.076, 0.096, 0.004]], 22), black, 0, 0.024, 0); strap.rotation.z = s * -0.42; strap.scale.setScalar(1.035); }
+  if (look.glasses) { for (const s of [-1, 1]) { const rim = add(new THREE.TorusGeometry(0.0205, 0.0021, 6, 18), m.gold, s * 0.0345, 0.003, -0.0985); rim.rotation.y = -s * 0.22; const arm = add(new THREE.BoxGeometry(0.0028, 0.0028, 0.085), m.gold, s * 0.0665, 0.008, -0.05); arm.rotation.y = s * 0.2; } add(new THREE.BoxGeometry(0.02, 0.0026, 0.0026), m.gold, 0, 0.007, -0.1055); }
+  if (look.earrings) for (const s of [-1, 1]) add(new THREE.TorusGeometry(0.0085, 0.0021, 6, 12), m.gold, s * 0.0785, -0.0495, 0.006).rotation.y = Math.PI / 2;
+  if (look.hat === 'band') { const bandPaint = look.bandColour !== undefined ? paint(look.bandColour) : m.red; add(loft([[0.036, 0.08, 0.1, 0.004], [0.038, 0.094, 0.1155, 0.005], [0.058, 0.0925, 0.114, 0.006], [0.06, 0.08, 0.1, 0.006]], 30), bandPaint); for (const s of [-1, 1]) { const end = add(new THREE.BoxGeometry(0.022, 0.085, 0.005), bandPaint, 0.012 * s, -0.005, 0.124); end.rotation.set(-0.25, 0, s * 0.3); } }
   if (look.hat === 'crown') {
     add(loft([[0.05, 0.085, 0.105, 0.005], [0.052, 0.097, 0.118, 0.005], [0.084, 0.1, 0.121, 0.006], [0.086, 0.09, 0.111, 0.006]], 30), m.gold);
     for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), spike = add(loft([[0, 0.017, 0.004], [0.03, 0.011, 0.004], [0.052, 0.001, 0.001]], 8), m.gold, x * 0.095, 0.08, 0.006 + z * 0.116); spike.rotation.y = a; add(ball(0.0075), i % 2 ? m.red : m.steel, x * 0.1, 0.067, 0.006 + z * 0.121); }
@@ -1043,8 +1079,8 @@ const FLIP = new THREE.Quaternion(0, 0, 1, 0); // limbs point down
 const buildSpot = (name, side) => ({ shoulder: [0.172, 0.44], hip: [0.085, -0.02] }[name].map((v, i) => i ? v : v * sign[side]));
 function makeTorso(look, m, c) {
   const g = new THREE.Group(), lady = look.female, big = look.big ?? 1, cloth = look.bare ? look.skin : look.shirt;
-  const W = (y) => big * (lady ? (y < 0.03 ? 1.02 : y < 0.2 ? 0.88 : 0.87) : 1);
-  const w = (rows) => rows.map(([y, x, z, o]) => [y, x * W(y), z * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1), o]);
+  const W = (y) => big * (lady ? (y < 0.03 ? 1.02 : y < 0.2 ? 0.88 : 0.87) : 1) * (1 + bellyAt(look.belly, y) * 0.17);
+  const w = (rows) => rows.map(([y, x, z, o]) => [y, x * W(y), z * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1) * (1 + bellyAt(look.belly, y) * 0.3), (o ?? 0) - bellyAt(look.belly, y) * 0.016]);
   const shadeColor = new THREE.Color(cloth).multiplyScalar(0.6);
   const TORSO = [[-0.12, 0.05, 0.05], [-0.1, 0.115, 0.09], [-0.06, 0.153, 0.113], [-0.01, 0.16, 0.118], [0.04, 0.15, 0.109], [0.1, 0.139, 0.099], [0.16, 0.139, 0.1], [0.23, 0.15, 0.109, -0.004], [0.3, 0.165, 0.118, -0.007], [0.36, 0.173, 0.115, -0.005], [0.41, 0.172, 0.102, 0.002], [0.44, 0.158, 0.088, 0.008], [0.463, 0.127, 0.076, 0.012], [0.485, 0.089, 0.066, 0.012], [0.508, 0.064, 0.058, 0.009], [0.525, 0.052, 0.052, 0.007]];
   part(sculpt(w(TORSO), { n: detail ? 34 : 20, rows: detail ? 30 : 17, square: 0.88, color: cloth,
@@ -1064,7 +1100,7 @@ function makeTorso(look, m, c) {
     } }), m.shirt, g);
   // Belt and buckle (not with a T-shirt)
   if (!look.tee) part(loft(w([[0.032, 0.152, 0.111], [0.036, 0.162, 0.12], [0.074, 0.156, 0.115], [0.078, 0.146, 0.105]])), m.leather, g);
-  const frontZ = -0.119 * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1);
+  const frontZ = -0.119 * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1) * (1 + bellyAt(look.belly, 0.055) * 0.3) - bellyAt(look.belly, 0.055) * 0.016;
   if (!look.tee) part(new THREE.TorusGeometry(0.018, 0.0045, 6, 16), m.gold, g).position.set(0, 0.055, frontZ - 0.002);
   if (!look.tee) part(new THREE.BoxGeometry(0.006, 0.034, 0.006), m.gold, g).position.set(0, 0.055, frontZ - 0.002);
   if (look.hood) part(sculpt([[0.405, 0.185, 0.118, 0.004], [0.41, 0.196, 0.128, 0.004], [0.45, 0.168, 0.12, 0.008], [0.485, 0.125, 0.105, 0.008], [0.52, 0.1, 0.098, 0.004], [0.55, 0.092, 0.092, 0]], { n: 30, rows: 12, color: look.hood, move: (p, t) => { const f = 0.004 * Math.sin(t * 7 + p.y * 40); p.x += f * Math.sin(t); p.z += f * Math.cos(t); }, tint: (p, col, t) => col.multiplyScalar(0.9 + 0.1 * Math.sin(t * 7 + p.y * 40)) }), m.shirt, g);
@@ -1072,7 +1108,11 @@ function makeTorso(look, m, c) {
   else if (!look.bare && !look.plate) {
     part(sculpt([[0.464, 0.13, 0.081, 0.012], [0.472, 0.122, 0.082, 0.012], [0.487, 0.094, 0.073, 0.012], [0.508, 0.071, 0.065, 0.009], [0.527, 0.063, 0.062, 0.007], [0.524, 0.054, 0.053, 0.007]], { n: 24, color: look.trim ?? 0xe3d3b0 }), m.trim, g);
     // Stitches down the front, a pouch, and a leather strap
-    for (let i = 0; i < 5; i++) part(ball(0.0055), m.gold, g).position.set(0, 0.13 + i * 0.065, -[0.1, 0.106, 0.122, 0.13, 0.112][i] * (lady ? 0.97 : 1) - (big - 1) * 0.1);
+    for (let i = 0; i < 5; i++) part(ball(0.0055), m.gold, g).position.set(0, 0.13 + i * 0.065, -[0.1, 0.106, 0.122, 0.13, 0.112][i] * (lady ? 0.97 : 1) * (1 + bellyAt(look.belly, 0.13 + i * 0.065) * 0.3) - (big - 1) * 0.1 - bellyAt(look.belly, 0.13 + i * 0.065) * 0.018);
+  }
+  if (look.scarf) { // wrapped round the neck, with one end hanging down
+    const cloth = paint(look.scarf); part(sculpt([[0.462, 0.1, 0.085, 0.004], [0.47, 0.112, 0.097, 0.004], [0.5, 0.104, 0.093, 0.003], [0.535, 0.088, 0.085, 0], [0.545, 0.072, 0.072, 0]], { n: 18, rows: 9, color: look.scarf, move: (p, t) => { const f = 0.004 * Math.sin(t * 5 + p.y * 130); p.x += f * Math.sin(t); p.z += f * Math.cos(t); } }), cloth, g);
+    const end = part(loft([[-0.17, 0.024, 0.005], [-0.165, 0.027, 0.007], [0, 0.021, 0.009], [0.01, 0.012, 0.006]], 8), cloth, g); end.position.set(0.05, 0.47, -0.112 - (big - 1) * 0.1); end.rotation.x = -0.12;
   }
   const pouch = part(ball(look.tee ? 0.0005 : 0.033), m.leather, g); pouch.scale.set(0.95, 1, 0.6); pouch.position.set(0.12 * big, 0.018, -0.09 * big);
   if (look.plate) {
@@ -1122,7 +1162,7 @@ function softParts(look, c) {
   const skirt = look.skirt ?? 0.2;
   if (skirt) {
     const inside = new THREE.Color(look.shirt), wide = lady ? 0.98 : 1, flare = look.robe ? 0.1 : 0.05;
-    const rows = Array.from({ length: look.robe ? 16 : 9 }, (_, i, k = i / (look.robe ? 15 : 8)) => { const y = 0.075 - (skirt + 0.075) * k; return [y, (0.147 + 0.028 * ease(0, 0.35, k) + flare * k) * big * wide, (0.107 + 0.03 * ease(0, 0.35, k) + flare * 1.05 * k) * big]; }).reverse();
+    const rows = Array.from({ length: look.robe ? 16 : 9 }, (_, i, k = i / (look.robe ? 15 : 8)) => { const y = 0.075 - (skirt + 0.075) * k; const fat = 1 + (look.belly || 0) * 0.27 * ease(1, 0, k); return [y, (0.147 + 0.028 * ease(0, 0.35, k) + flare * k) * big * wide * (1 + (fat - 1) * 0.65), (0.107 + 0.03 * ease(0, 0.35, k) + flare * 1.05 * k) * big * fat, -(fat - 1) * 0.05]; }).reverse();
     const fold = look.robe ? 0.011 : 0.006;
     list.push({ both: true, geometry: sculpt(rows, { n: detail ? 40 : 22, move: (p, t) => { const k = clamp((0.075 - p.y) / skirt, 0, 1), f = fold * k * Math.sin(t * 9 + 1); p.x += f * Math.sin(t); p.z += f * Math.cos(t); },
       tint: (p, col, t, v) => { col.copy(v < 0.09 ? trim : inside).multiplyScalar(0.88 + 0.14 * Math.sin(t * 9 + 1)); } }),
@@ -1137,6 +1177,7 @@ function softParts(look, c) {
 }
 
 // Cartoon proportions: bigger heads, hands and feet, and brighter colours
+const bellyAt = (belly, y) => belly ? belly * Math.exp(-(((y - 0.1) / 0.13) ** 2)) : 0; // how much a belly sticks out at each height
 const HEAD_SIZE = 1.24, HAND_SIZE = 1.14, FOOT_SIZE = 1.12;
 function brighter(hex, more = 0.28) {
   const c = new THREE.Color(hex), grey = (c.r + c.g + c.b) / 3;
@@ -1163,10 +1204,11 @@ function makeCharacter(plainLook, simple = false) {
   c.build.set(c.pelvis, [V(), Q()]); // moves with the body, until it is cut in half
   c.neck = add(new THREE.Mesh(sculpt([[-0.115, 0.068, 0.062], [-0.08, 0.053, 0.053], [-0.03, 0.047, 0.05], [0.04, 0.046, 0.051], [0.1, 0.048, 0.054]].map(([y, a, b]) => [y, a * (look.female ? 0.86 : big), b * (look.female ? 0.88 : big)]), { n: 22, rows: 9, color: look.skin, move: (p) => { if (p.z < 0) p.z -= 0.005 * bump(p.x, p.y, 0, 0.0, 0.01, 0.014) * (look.female ? 0 : 1); } }), m.skin));
 
+  c.headScale = V(...(look.face ?? [1, 1, 1])).multiplyScalar(HEAD_SIZE);
   c.head = add(new THREE.Group()); // centred between the ears, face pointing along -Z
   c.head.add(bake(makeHead(look, m, simple)));
   if (simple) { // faces that can show pain
-    c.brows = [-1, 1].map((s) => { const b = bake(browParts(s, look.female, m.hair, new THREE.Group(), s * 0.029, 0.033, -0.095)); b.position.set(s * 0.029, 0.033, -0.095); c.head.add(b); return b; });
+    c.brows = [-1, 1].map((s) => { const b = bake(browParts(s, look.female, m.hair, new THREE.Group(), s * 0.029, 0.033, -0.095, look.brow ?? 1)); b.position.set(s * 0.029, 0.033, -0.095); c.head.add(b); return b; });
     c.teeth = part(new THREE.BoxGeometry(0.026, 0.0075, 0.006), paint(0xf4efe2), c.head);
     c.teeth.position.set(0, -0.0672, -0.0868); c.teeth.scale.setScalar(0.0001);
   }
@@ -1366,7 +1408,7 @@ function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
   if (c.ripped) { c.torso.position.copy(neck).addScaledVector(V(0, 1, 0).applyQuaternion(torso), -SPINE); c.torso.scale.set(1, 1, 1); }
   aimLimb(c.neck, V().lerpVectors(c.torso.position, neck, 0.95), j[J.head], 0.2, torso);
   c.head.position.copy(j[J.head]); c.head.quaternion.copy(headQuat);
-  c.head.scale.setScalar(HEAD_SIZE);
+  c.head.scale.copy(c.headScale);
   c.head.position.add(d3.set(0, 0.02, -0.004).applyQuaternion(headQuat));
   for (const side of SIDES) {
     const arm = c.arms[side], leg = c.legs[side], at = (n) => j[jointOf(n, side)];
@@ -2806,7 +2848,7 @@ function skinPoint(f, zone, part, point) {
   const back = Q().copy(f.body.torsoTurn).invert(), j = f.body.j;
   const middle = zone === 0 ? V().lerpVectors(j[J.hip], j[J.neck], clamp(V().subVectors(point, j[J.hip]).dot(V().subVectors(j[J.neck], j[J.hip])) / (SPINE * SPINE), 0, 1)) : V().copy(j[part]);
   const out = V().subVectors(point, middle).applyQuaternion(back);
-  if (zone === 0) { out.y = 0; const big = f.type.look?.big ?? 1, d = Math.hypot(out.x / 0.158, out.z / (f.type.look?.plate ? 0.128 : 0.113)) || 1; out.multiplyScalar(big / d); }
+  if (zone === 0) { out.y = 0; const big = f.type.look?.big ?? 1, d = Math.hypot(out.x / 0.158, out.z / (f.type.look?.plate ? 0.128 : 0.113)) || 1; out.multiplyScalar(big / d); const belly = f.type.look?.belly; if (belly && out.z < 0) { const y = V().subVectors(point, j[J.hip]).dot(V().subVectors(j[J.neck], j[J.hip]).normalize()); out.z *= 1 + bellyAt(belly, y) * 0.42; } }
   else if (zone === 1) out.multiplyScalar(0.108 / (out.length() || 1));
   else return V().copy(point); // arms and legs are thin enough already
   return out.applyQuaternion(f.body.torsoTurn).add(middle);
@@ -3259,7 +3301,7 @@ function cutHead(f, push) {
   c.cut |= CUT.head; c.cuts.push([1, 0, 0, 0]);
   const model = new THREE.Mesh(c.pieces.head.geometry, bakedPaint), up = () => ({ at: V().copy(c.j[J.neck]), way: V().subVectors(c.j[J.head], c.j[J.neck]).normalize() });
   const piece = dropPiece(model, c.head.position, Q().copy(c.head.quaternion), V().copy(push).multiplyScalar(1.6).add(V(0, 2, 0)), LIMBS[1].r);
-  model.scale.setScalar(HEAD_SIZE);
+  model.scale.copy(c.headScale);
   for (const side of SIDES) { const hand = myHands[side]; if (hand.hold?.f === f && hand.hold.part <= (hand.hold.seg ? J.head : J.neck)) { hand.hold = null; carryPiece(piece, net.id, side, hand); } }
   if (net.mode === 'host') for (const h of f.holds) { const p = friends.get(h.who); if (h.item === null && p?.now && h.part <= (h.seg ? J.head : J.neck)) carryPiece(piece, h.who, h.side, p.now[h.side]); }
   const { at, way } = up();
@@ -4226,13 +4268,13 @@ function chooseClass(n, quiet) {
 const shades = (list) => list.map(([name, color]) => ({ name, color }));
 const LOOKS = [
   { name: 'Body', choices: [{ name: 'Man' }, { name: 'Woman', set: { female: true, stubble: false, beard: 0 } }] },
-  { name: 'Build', choices: [{ name: 'Class' }, { name: 'Slim', set: { big: 0.9 } }, { name: 'Normal', set: { big: 1 } }, { name: 'Strong', set: { big: 1.1 } }, { name: 'Huge', set: { big: 1.2 } }] },
+  { name: 'Build', choices: [{ name: 'Class' }, { name: 'Slim', set: { big: 0.9 } }, { name: 'Normal', set: { big: 1 } }, { name: 'Strong', set: { big: 1.1 } }, { name: 'Huge', set: { big: 1.2 } }, { name: 'Big belly', set: { big: 1.05, belly: 1 } }] },
   { name: 'Skin', key: 'skin', choices: shades([['Tan', 0xc98d63], ['Pale', 0xf0cdb4], ['Fair', 0xe3b596], ['Golden', 0xd6a070], ['Olive', 0xb98a5e], ['Brown', 0x9a6644], ['Dark', 0x70472f], ['Deep', 0x4c2f20], ['Goblin', 0x6f9f4a], ['Frost', 0x7fa6cf], ['Violet', 0x9a78c0]]) },
-  { name: 'Hair', choices: [{ name: 'Class' }, { name: 'Short', set: { style: 'short', braids: false } }, { name: 'Messy', set: { style: 'messy', braids: false } }, { name: 'Long', set: { style: 'long', braids: false } }, { name: 'Bun', set: { style: 'bun', braids: false } }, { name: 'Plaits', set: { style: 'short', braids: true } }, { name: 'Mohawk', set: { style: 'mohawk', braids: false } }, { name: 'Bald', set: { style: 'bald', braids: false } }] },
+  { name: 'Hair', choices: [{ name: 'Class' }, { name: 'Short', set: { style: 'short', braids: false } }, { name: 'Messy', set: { style: 'messy', braids: false } }, { name: 'Long', set: { style: 'long', braids: false } }, { name: 'Bun', set: { style: 'bun', braids: false } }, { name: 'Plaits', set: { style: 'short', braids: true } }, { name: 'Mohawk', set: { style: 'mohawk', braids: false } }, { name: 'Bald', set: { style: 'bald', braids: false } }, ...[['Afro', 'afro'], ['Curly', 'curly'], ['Ponytail', 'ponytail'], ['Bob', 'bob'], ['Locs', 'locs'], ['Buzz cut', 'buzz'], ['Topknot', 'topknot'], ['Puffs', 'puffs'], ['Quiff', 'quiff'], ['Side shave', 'sideshave'], ['Long plait', 'plait']].map(([name, style]) => ({ name, set: { style, braids: false } }))] },
   { name: 'Hair colour', key: 'hair', choices: shades([['Dark brown', 0x2b211d], ['Black', 0x14110f], ['Brown', 0x5b3820], ['Ginger', 0xb5521f], ['Blonde', 0xd9b060], ['Grey', 0x8c8a88], ['White', 0xe8e6e0], ['Red', 0xb0202a], ['Blue', 0x2f62c0], ['Green', 0x2f9a55], ['Pink', 0xe06aa8], ['Purple', 0x7a3fb0]]) },
-  { name: 'Beard', choices: [{ name: 'Class' }, { name: 'None', set: { beard: 0, stubble: false } }, { name: 'Stubble', set: { beard: 0, stubble: true } }, { name: 'Short', set: { beard: 0.4 } }, { name: 'Full', set: { beard: 1 } }, { name: 'Long', set: { beard: 1.8 } }] },
+  { name: 'Beard', choices: [{ name: 'Class' }, { name: 'None', set: { beard: 0, stubble: false } }, { name: 'Stubble', set: { beard: 0, stubble: true } }, { name: 'Short', set: { beard: 0.4 } }, { name: 'Full', set: { beard: 1 } }, { name: 'Long', set: { beard: 1.8 } }, { name: 'Goatee', set: { beard: 0.8, goatee: true } }, { name: 'Moustache', set: { beard: 0, stubble: false, tash: true } }] },
   { name: 'Eyes', key: 'eyes', choices: shades([['Brown', 0x5a3a1e], ['Blue', 0x3f78b8], ['Green', 0x3f9a55], ['Grey', 0x7a8794], ['Amber', 0xc08a2a], ['Red', 0xc0302a], ['Purple', 0x8a4fd0]]) },
-  { name: 'Hat', choices: [{ name: 'Class' }, { name: 'No hat', set: { helm: undefined, hood: undefined, mask: undefined } }, ...[['Headband', 'band'], ['Crown', 'crown'], ['Wizard hat', 'wizard'], ['Straw hat', 'straw']].map(([name, hat]) => ({ name, set: { helm: undefined, hood: undefined, mask: undefined, hat } })), { name: 'Helmet', set: { helm: 'plain', hood: undefined, mask: undefined } }, { name: 'Horns', set: { helm: 'horns', hood: undefined, mask: undefined } }] },
+  { name: 'Hat', choices: [{ name: 'Class' }, { name: 'No hat', set: { helm: undefined, hood: undefined, mask: undefined } }, ...[['Headband', 'band'], ['Crown', 'crown'], ['Wizard hat', 'wizard'], ['Straw hat', 'straw']].map(([name, hat]) => ({ name, set: { helm: undefined, hood: undefined, mask: undefined, hat } })), { name: 'Helmet', set: { helm: 'plain', hood: undefined, mask: undefined } }, { name: 'Horns', set: { helm: 'horns', hood: undefined, mask: undefined } }, { name: 'Eyepatch', set: { helm: undefined, hood: undefined, mask: undefined, patch: 1 } }, { name: 'Glasses', set: { helm: undefined, hood: undefined, mask: undefined, glasses: true } }] },
   { name: 'Outfit', choices: [{ name: 'Class' }, { name: 'Tunic', set: { plate: false, bare: false, robe: false, tee: false, sleeves: 0.4, skirt: 0.2, bracers: true } }, { name: 'T-shirt', set: { plate: false, bare: false, robe: false, tee: true, sleeves: 0.2, skirt: 0.09, bracers: false } }, { name: 'Robe', set: { plate: false, bare: false, robe: true, tee: false, sleeves: 0.54, skirt: 0.78, bracers: false } }, { name: 'Armour', set: { plate: true, bare: false, robe: false, tee: false, skirt: 0.2 } }] },
   { name: 'Top colour', key: 'shirt', choices: [{ name: 'Class' }, ...shades([['Red', 0xa8322a], ['Orange', 0xd9772a], ['Yellow', 0xdcb53a], ['Green', 0x3f8a4a], ['Teal', 0x2f9a98], ['Blue', 0x2f6fb0], ['Purple', 0x7a45b0], ['Pink', 0xd870a0], ['White', 0xe8e2d4], ['Black', 0x2a2628]])] },
   { name: 'Legs colour', key: 'trousers', choices: [{ name: 'Class' }, ...shades([['Brown', 0x5a4028], ['Black', 0x242224], ['Grey', 0x6a6c72], ['Blue', 0x2f456f], ['Green', 0x3f5638], ['Red', 0x7a2a26], ['White', 0xd8d2c4], ['Purple', 0x4f3270]])] },
@@ -4250,7 +4292,7 @@ function dress(cls, choices, shirt) {
     if (c.set) Object.assign(look, c.set);
     else if (row.key && c.color !== undefined && (choices[i] > 0 || row.choices[0].color !== undefined)) look[row.key] = c.color;
   });
-  if (look.hat && look.hat !== 'band' && look.hat !== 'crown' || look.helm) { if (['messy', 'mohawk', 'bun'].includes(look.style) && choices[7] > 0) look.style = 'short'; } // hair has to fit under a hat
+  if (look.hat && look.hat !== 'band' && look.hat !== 'crown' || look.helm) { if (TALL_HAIR.includes(look.style) && choices[7] > 0) look.style = 'short'; } // hair has to fit under a hat
   if (look.female && look.bare) Object.assign(look, { bare: false, sleeves: 0.03 });
   if (look.tee) look.trim = new THREE.Color(look.shirt).multiplyScalar(0.86);
   return look;
@@ -5166,23 +5208,29 @@ const OTHERS = [
   { female: true, beard: 0, braids: true, hair: 0x8a2f1c, skin: 0xd8a283, jaw: 0.9, nose: 1, eyes: 0x4b7f99, big: 1.12 },
   { female: true, beard: 0, braids: true, hair: 0xe3dccb, skin: 0xb98260, jaw: 0.7, eyes: 0xb0502a, big: 1.12 },
 ];
-// Numbers 0 to 7 are the first version of each kind, and 8 to 15 are the second
-const kits = [...TYPES, ...TYPES].map(() => []); // finished bodies that nobody is using
-const kindOf = (n) => n >= TYPES.length && TYPES[n % TYPES.length].other || TYPES[n % TYPES.length].kind; // the second version may carry something else
+// Finished bodies that nobody is using. The oldest ones are thrown away when there are too many
+const kits = [], MOST_SPARE = 14;
+const kindOf = (n) => n % 16 >= 8 && TYPES[n % 8].other || TYPES[n % 8].kind; // the second version may carry something else
+function addSpare(kit) {
+  kit.body.root.visible = false;
+  kits.push(kit);
+  while (kits.length > MOST_SPARE) { let i = kits.findIndex((k) => !lineup.list.includes(k.n)); if (i < 0) i = 0; throwAway(kits.splice(i, 1)[0].body); }
+}
 function makeKit(n) {
-  const k = n % TYPES.length, { look, style } = TYPES[k], kind = kindOf(n), body = makeCharacter(n < TYPES.length ? look : { ...look, ...OTHERS[k] }, true), kit = { body, shield: null };
+  const t = TYPES[n % 8], look = lookFor(n), kind = kindOf(n), body = makeCharacter(look, true), kit = { n, body, shield: null, type: { ...t, look } };
   kit.weapon = weaponModel(kind);
   body.root.add(kit.weapon);
   kit.grip = gripFor(WEAPONS[kind], kind === 'bow' ? 'left' : 'right');
-  if (style === 'shield') { kit.shield = weaponModel('shield'); body.root.add(kit.shield); kit.shieldGrip = gripFor(WEAPONS.shield, 'left'); }
+  if (t.style === 'shield') { kit.shield = weaponModel('shield'); body.root.add(kit.shield); kit.shieldGrip = gripFor(WEAPONS.shield, 'left'); }
   body.root.visible = false;
   return kit;
 }
 function setType(f, n) {
   if (f.typeId === n) return;
-  if (f.typeId >= 0) { f.body.root.visible = false; kits[f.typeId].push({ body: f.body, weapon: f.weapon, grip: f.grip, shield: f.shield, shieldGrip: f.shieldGrip }); }
-  const kit = kits[n].pop() || makeKit(n), t = TYPES[n % TYPES.length];
-  Object.assign(f, kit, { typeId: n, type: t, kind: kindOf(n), spec: WEAPONS[kindOf(n)], maxHealth: t.health, speed: t.speed });
+  const old = f.typeId >= 0 ? { n: f.typeId, body: f.body, weapon: f.weapon, grip: f.grip, shield: f.shield, shieldGrip: f.shieldGrip, type: f.type } : null;
+  const i = kits.findIndex((k) => k.n === n), { n: _, ...kit } = i >= 0 ? kits.splice(i, 1)[0] : makeKit(n);
+  if (old) addSpare(old);
+  Object.assign(f, kit, { typeId: n, kind: kindOf(n), spec: WEAPONS[kindOf(n)], maxHealth: kit.type.health, speed: kit.type.speed });
 }
 // Which kinds turn up in each wave, when the book is set to mixed
 function pickType(i) {
@@ -5291,6 +5339,104 @@ function updateDarts(dt, real) {
   }
 }
 
+
+// ===== WHO THEY ARE: hundreds of different people =====
+// A person's number says everything about them, so everyone in a room sees the same faces.
+// number = kind of enemy (0-7) + 8 for the second version + 16 x which person
+const PEOPLE = 50, KINDS = 16;
+const validPerson = (n) => Number.isInteger(n) && n >= 0 && n < KINDS * PEOPLE;
+const SKINS = [0xf6d8c4, 0xefc7aa, 0xe3b596, 0xd9a47c, 0xcf9a72, 0xc08a60, 0xa9744c, 0x94603f, 0x7d4e33, 0x68402b, 0x543222, 0x43291d];
+const HAIRS = [0x14100e, 0x14100e, 0x241812, 0x3a2519, 0x5a3820, 0x7a4c28, 0xa06a34, 0xc99548, 0xe2bd74, 0x8a3d22, 0x9f5528], GREYS = [0x8d8a87, 0xb8b4ae, 0xe6e3dc], DYED = [0xb0263a, 0x2f62c0, 0x2f9a6a, 0x7a3fb0, 0xe06aa8, 0x1fa3b5];
+const EYES = [0x3b2416, 0x54361f, 0x6d4a26, 0x8a6a2c, 0x4f7a4a, 0x3f8a6a, 0x4d78a8, 0x6f93b5, 0x7a8794];
+const CLOTHS = [0x7a2f2a, 0xa14a2a, 0xb8862f, 0x6f7a35, 0x3f5a38, 0x2f6a5c, 0x2e4a78, 0x3f6f9a, 0x4f3a78, 0x7a3a62, 0x6b4a2c, 0x54504c, 0x2b2a30, 0xa89a80];
+const TRIMS = [0xe3d3b0, 0xd8b455, 0x9a8450, 0xb9c0c6, 0x5b2f6b, 0x2f2a28, 0xc9a26a, 0x8f3b30], LEGS = [0x46392f, 0x54452f, 0x33363c, 0x25232b, 0x5b4630, 0x3a4630, 0x4a3040, 0x6a6257], SHOES = [0x33261d, 0x4a3322, 0x1c1a20, 0x5a4530, 0x3c4046];
+const METALS = [0x9aa3ac, 0xb4bcc4, 0x5d646e, 0xa8783e, 0x7d8a86, 0x6e5a4c];
+const MEN_HAIR = ['short', 'buzz', 'bald', 'messy', 'curly', 'afro', 'mohawk', 'topknot', 'ponytail', 'long', 'locs', 'quiff', 'receding', 'bob'], WOMEN_HAIR = ['long', 'bob', 'ponytail', 'bun', 'plaits', 'afro', 'puffs', 'locs', 'curly', 'sideshave', 'messy', 'plait', 'buzz', 'topknot'];
+const TALL_HAIR = ['messy', 'mohawk', 'bun', 'afro', 'curly', 'topknot', 'quiff', 'puffs'];
+function dice(n) { // the same number always gives the same rolls
+  let a = (n * 2654435761 + 1013904223) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function lookFor(n) {
+  const k = n % 8, second = n % KINDS >= 8, person = Math.floor(n / KINDS), base = second ? { ...TYPES[k].look, ...OTHERS[k] } : TYPES[k].look;
+  if (!person) return { ...base, female: !!base.female };
+  const roll = dice(n), pick = (list) => list[Math.floor(roll() * list.length)], between = (a, b) => a + (b - a) * roll(), odds = (p) => roll() < p;
+  const lady = !!base.female, look = { ...base, female: lady, braids: false, style: undefined, beard: 0, stubble: false, warpaint: undefined };
+  // Skin, hair and age. Neighbouring numbers step through the skin tones, so a group is always mixed
+  const old = odds(0.2);
+  const skinTone = (person * 5 + k * 3 + (second ? 6 : 0)) % SKINS.length;
+  look.skin = parseInt(new THREE.Color(SKINS[skinTone]).multiplyScalar(between(0.95, 1.05)).getHexString(), 16);;
+  look.hair = old && odds(0.8) ? pick(GREYS) : odds(0.09) ? pick(DYED) : pick(skinTone > 6 && odds(0.85) ? HAIRS.slice(0, 5) : HAIRS);
+  look.eyes = pick(EYES);
+  look.age = old ? between(0.6, 1) : between(0, 0.25);
+  // The shape of the face
+  look.face = [between(0.92, 1.075), between(0.94, 1.065), between(0.95, 1.04)];
+  look.nose = between(0.55, 1.6); look.noseWide = between(0.8, 1.55); look.jaw = between(0.2, 2); look.cheeks = between(-0.3, 1.7); look.lips = odds(0.5); look.brow = between(0.7, 1.55); look.eyeSize = between(0.92, 1.1);
+  // Build
+  look.big = clamp((base.big ?? 1) * between(0.9, 1.1), 0.88, 1.26);
+  look.belly = odds(0.3) ? between(0.35, 1) : 0;
+  // Hair and beard
+  const hair = pick(lady ? WOMEN_HAIR : MEN_HAIR);
+  if (hair === 'plaits') look.braids = true;
+  look.style = hair === 'plaits' ? 'short' : hair;
+  if (!lady) { const b = roll(); if (b < 0.2) look.stubble = true; else if (b < 0.33) look.beard = 0.35; else if (b < 0.46) look.beard = between(0.8, 1.2); else if (b < 0.54) look.beard = between(1.6, 2); else if (b < 0.67) { look.beard = between(0.5, 1.1); look.goatee = true; } else if (b < 0.77) look.tash = true; }
+  // Clothes
+  look.shirt = pick(CLOTHS); look.trim = pick(TRIMS); look.trousers = pick(LEGS); look.shoes = pick(SHOES);
+  if (look.gloves !== undefined && odds(0.45)) look.gloves = undefined; else if (look.gloves !== undefined) look.gloves = pick(SHOES);
+  if (look.steel !== undefined || look.plate) look.steel = k === 7 ? pick([0xc29a45, 0xb4bcc4, 0x3c3f47, 0x9a5f3a]) : pick(METALS);
+  if (!look.robe && look.skirt !== 0) look.skirt = between(0.12, 0.34);
+  if (!look.bare) look.sleeves = odds(0.25) ? between(0.05, 0.2) : between(0.32, 0.54);
+  else if (odds(0.4)) Object.assign(look, { bare: false, sleeves: 0.03 }); // a sleeveless top instead
+  if (lady && look.bare) Object.assign(look, { bare: false, sleeves: 0.03 });
+  // Things on their heads. Taking a helmet off shows the hair
+  if (look.helm) { if (odds(0.45)) look.helm = undefined; else look.helm = k === 7 ? pick(['crown', 'horns', 'crest']) : pick(['plain', 'crest', 'horns', base.helm]); }
+  if (look.hood) { if (odds(0.5)) look.hood = undefined; else look.hood = pick([0x2d2937, 0x3a2a22, 0x26352c, 0x4a2428, 0x2a3346]); }
+  if (look.mask) { if (odds(0.45)) look.mask = undefined; else look.mask = pick([0x4a2c58, 0x6b2326, 0x25282e, 0x2f4a44, 0x8a7a5a]); }
+  if (!look.helm && !look.hood) { if (k === 4 ? odds(0.35) : odds(0.05)) look.hat = 'wizard'; else if (odds(0.16)) { look.hat = 'band'; look.bandColour = pick(CLOTHS); } else if (k === 1 && odds(0.15)) look.hat = 'straw'; }
+  if (look.helm) { const under = roll(); look.braids = under < (lady ? 0.45 : 0.1); look.style = !look.braids && under < (lady ? 0.85 : 0.35) ? 'tail' : 'bald'; } // only what would hang out from under it
+  if (look.hat === 'wizard' || look.hat === 'straw') { const under = roll(); look.braids = lady && under < 0.5; look.style = !look.braids && under < (lady ? 0.9 : 0.3) ? 'ponytail' : 'buzz'; }
+  if (look.hood) { look.braids = lady && odds(0.4); look.style = 'bald'; }
+  if (look.hat === 'band' && ['afro', 'curly'].includes(look.style)) look.hat = undefined;
+  // The little things
+  if (odds(0.3)) look.freckles = true;
+  if (odds(0.24)) look.scar = odds(0.5) ? 1 : -1;
+  if (odds(0.1) && !look.mask) look.patch = odds(0.5) ? 1 : -1;
+  else if (odds(k === 4 ? 0.35 : 0.06) && !look.helm) look.glasses = true;
+  if (odds(lady ? 0.4 : 0.18) && !look.helm && !look.hood) look.earrings = true;
+  if (odds(k === 5 ? 0.65 : 0.12)) { look.warpaint = pick([0x2b5f8f, 0xb03a2e, 0xe8e2d4, 0x2a2628, 0x3f8a4a, 0xd9a32f]); look.paintKind = Math.floor(roll() * 4); }
+  if (lady && odds(0.45)) look.makeup = pick([0x4f3a78, 0x2f5f78, 0x8a3a4a, 0x2a2224, 0x3f6a4a]);
+  if (odds(0.2) && !look.plate && !look.hood) look.scarf = pick(CLOTHS);
+  if (k !== 7 && odds(0.1)) look.cape = pick(CLOTHS);
+  return look;
+}
+// ----- Getting the next group ready while nothing is happening, so nobody freezes when they walk in -----
+let lineup = { key: '', list: [] }, buildRest = 0;
+const spareOf = (n) => kits.find((k) => k.n === n);
+const quietNow = () => !fighters.some((f) => f.id && !f.dummy && alive(f));
+function choosePerson(type) { return type + (Math.random() < 0.5 ? 8 : 0) + KINDS * Math.floor(Math.random() * PEOPLE); }
+const castKey = () => [rules.sandbox, rules.type, rules.count, wave, mapNumber].join();
+function planCast() {
+  const list = [];
+  wave++; // who would come in the next wave
+  for (let i = 0; i < rules.count; i++) {
+    const type = pickType(i);
+    let best = choosePerson(type);
+    for (let t = 0; t < 6 && list.some((n) => n === best || Math.floor(n / KINDS) % SKINS.length === Math.floor(best / KINDS) % SKINS.length && n % 8 === type); t++) best = choosePerson(type);
+    list.push(best);
+  }
+  wave--;
+  lineup = { key: castKey(), list };
+}
+function updateCast(dt) {
+  if (net.mode !== 'client' && quietNow() && mapNumber > 0 && lineup.key !== castKey()) planCast();
+  buildRest -= dt;
+  if (buildRest > 0 || !quietNow()) return;
+  const free = fighters.filter((f) => f.id && !f.dummy && !f.boss && !alive(f));
+  const missing = lineup.list.find((n) => !spareOf(n) && !free.some((f) => f.typeId === n));
+  if (missing === undefined) return;
+  buildRest = 0.3;
+  addSpare(makeKit(missing));
+}
 // ===== TIME STOP =====
 const STOP_TIME = 6, STOP_REST = 18;
 let stopped = 0, stopRest = 0, ripple = 0;
@@ -5334,8 +5480,7 @@ function makeFighter(id, type) {
   return f;
 }
 // One of each kind of enemy
-const fighters = [makeFighter(0, -1), ...TYPES.map((_, i) => makeFighter(i + 1, i))];
-TYPES.forEach((_, i) => kits[i + TYPES.length].push(makeKit(i + TYPES.length))); // the other version of each, ready to go
+const fighters = [makeFighter(0, -1), ...TYPES.map((_, i) => makeFighter(i + 1, i + (i % 2 ? 8 : 0) + 16 * (1 + Math.floor(Math.random() * 49))))];
 const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down', 'ko', 'crawl'];
 const UPRIGHT = ['idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'getup'];
 function enter(f, state) {
@@ -5378,16 +5523,23 @@ function setTypeSwap(a, b) {
   const parts = ['typeId', 'type', 'kind', 'spec', 'maxHealth', 'speed', 'body', 'weapon', 'grip', 'shield', 'shieldGrip'];
   for (const p of parts) [a[p], b[p]] = [b[p], a[p]];
 }
+// Someone of that kind who is already built if there is one, or else somebody new
+function readyPerson(kind, free) {
+  const list = [...kits.map((k) => k.n), ...free.map((id) => fighters[id].typeId)].filter((n) => n % 8 === kind);
+  return list.length ? list[Math.floor(Math.random() * list.length)] : choosePerson(kind);
+}
 function spawnEnemies(count) {
   // Use enemies that are not here yet, then ones that are already beaten
   if (map.boss && ['off', 'down'].includes(bossOf[map.boss].state)) { spawnBoss(); count = rules.sandbox ? count - 1 : Math.min(count, wave - 1); if (count <= 0) return; } // helpers turn up later
   const all = fighters.filter((f) => f.id && !f.boss && !f.dummy), ready = [...all.filter((f) => f.state === 'off'), ...all.filter((f) => f.state === 'down' || f.state === 'ko')].slice(0, count).map((f) => f.id);
+  const planned = lineup.key === [rules.sandbox, rules.type, rules.count, wave - (rules.sandbox ? 0 : 1), mapNumber].join() ? lineup.list : [];
+  lineup.key = '';
   ready.forEach((id, i) => {
-    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = pickType(i) + (Math.random() < 0.5 ? TYPES.length : 0), along = Math.floor(i / map.gates.length) * 0.9;
+    const [x, z] = map.gates[(i + wave) % map.gates.length], f = fighters[id], type = planned[i] ?? readyPerson(pickType(i), ready.slice(i)), along = Math.floor(i / map.gates.length) * 0.9;
     if (f.typeId !== type) {
       // Swap with someone who already is that kind, if they are free
       const same = ready.slice(i + 1).map((n) => fighters[n]).find((o) => o.typeId === type);
-      if (same && kits[type].length === 0) { const old = f.typeId; setTypeSwap(f, same); if (old === same.typeId) { /* swapped */ } } else setType(f, type);
+      if (same && !spareOf(type)) { const old = f.typeId; setTypeSwap(f, same); if (old === same.typeId) { /* swapped */ } } else setType(f, type);
     }
     placeFighter(f, x * 0.93 + (Math.abs(x) === ARENA ? 0 : along), z * 0.93 + (Math.abs(x) === ARENA ? along : 0), Math.atan2(x, z), 'walk');
     f.wait = 0.5 + i * 0.5;
@@ -6668,6 +6820,7 @@ function updateWoundPull(hand, dt) {
 }
 // Once they are in two pieces (or the wound is gone) the second hand holds on like normal
 function holdProperly(hand) {
+  if (!hand.hold) return; // the piece came off in your hand
   const h = hand.hold, { f } = h, palm = palmOf(hand), other = myHands[hand.side === 'left' ? 'right' : 'left'].hold;
   const low = f.body.low, wrong = (n) => f.body.ripped && other?.f === f && low.has(n) === low.has(other.part);
   const best = grabSpot(f, palm, (n) => !wrong(n));
@@ -6796,7 +6949,7 @@ function panic(f, dt) {
 }
 
 // ===== PAIN: what they sound like and look like =====
-const pitchOf = (f) => (f.type.look?.female ?? (f.typeId >= TYPES.length ? OTHERS[f.typeId % TYPES.length].female : false) ? 205 : 122) / ((f.type.look?.big ?? 1) ** 1.6) * (0.94 + (f.id % 5) * 0.03);
+const pitchOf = (f) => (f.type.look?.female ? 205 : 122) / ((f.type.look?.big ?? 1) ** 1.6) * (0.86 + (Math.max(0, f.typeId) * 7 % 13) * 0.023);
 const RANK = { moan: 0, grunt: 1, oof: 2, yell: 2, scream: 3, death: 4 };
 const HURTS = { moan: 0.45, grunt: 0.65, oof: 0.7, yell: 1, scream: 1.9, death: 1.6 }; // how long it shows on their face
 // The host decides who cries out, and everyone hears it
@@ -7204,6 +7357,7 @@ function sendUpdate() {
     tellAll({
       t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type, rules.dummy ? 1 : 0], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
+      pl: lineup.list,
       k: fighters.flatMap((f, i) => f.state !== 'off' && !f.boss && f.body.cuts?.length ? [[i, ...f.body.cuts.flat()]] : []),
       x: fighters.flatMap((f, i) => f.state !== 'off' && !f.boss && (f.burn > 0 || f.char > 0 || f.broken || f.numb) ? [[i, r3(Math.max(0, f.burn || 0)), r3(f.char || 0), r3(f.melt || 0), (f.broken || 0) + (f.numb ? 16 : 0)]] : []),
       e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0), f.typeId, ...(floppy(f) ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
@@ -7337,6 +7491,7 @@ function clientHears(m) {
       } else o.holder = holder === net.id ? null : holder;
       o.net.pos.set(x[1], x[2], x[3]); o.net.quat.copy(q);
     });
+    if (Array.isArray(m.pl)) lineup.list = m.pl.slice(0, 8).filter(validPerson);
     if (Array.isArray(m.e)) m.e.forEach((x, i) => {
       const f = fighters[i];
       if (!f || !numbers(x, 1)) return;
@@ -7344,7 +7499,7 @@ function clientHears(m) {
       if (f.boss && state !== 'off') { hearBoss(f, x); return; }
       if (state === 'off') { clearHoles(f); for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
       if (!numbers(x, 15)) return;
-      if (i && x[14] !== f.typeId && kits[x[14]]) { setType(f, x[14]); f.state = 'off'; }
+      if (i && x[14] !== f.typeId && validPerson(x[14])) { setType(f, x[14]); f.state = 'off'; }
       const limp = ['rag', 'down', 'ko'].includes(state);
       if (limp && !numbers(x, 15 + JOINTS * 3)) return;
       if (f.state === 'off') { healBody(f.body); f.armed = !!f.kind; f.body.blend = 0; f.pos.set(x[2], 0, x[3]); f.yaw = x[4]; f.body.feet.left.ready = f.body.feet.right.ready = false; }
@@ -7834,6 +7989,7 @@ function update(dt) {
   updateFire(world);
   updateMoans(world);
   updateFaces(world);
+  updateCast(dt);
   showFire(world);
   if (net.mode !== 'client') updateWaves(world);
   checkEnemyBlades();
