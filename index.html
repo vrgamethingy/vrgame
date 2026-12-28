@@ -102,7 +102,7 @@ const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const RUN_SPEED    = 1.9;   // how many times faster running is
 const JUMP_SPEED   = 3.9;   // how hard you jump off the ground, in metres per second
-const GAME_VERSION = 17;     // everyone in a room needs the same version
+const GAME_VERSION = 18;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -2394,7 +2394,7 @@ function stepRagdoll(f, dt) {
     else v[i].y -= GRAVITY * dt;
     p[i].addScaledVector(v[i], dt);
   }
-  const ripped = f.body.ripped, sticks = ripped ? f.body.sticks : STICKS;
+  const falling = Math.min(v[J.neck].y, v[J.hip].y), ripped = f.body.ripped, sticks = ripped ? f.body.sticks : STICKS;
   const gone = (i) => partGone(f, i);
   for (let turn = 0; turn < 6; turn++) {
     for (const s of sticks) {
@@ -2427,6 +2427,9 @@ function stepRagdoll(f, dt) {
       }
     }
   }
+  // Landing hard on their back kicks up dust
+  f.slamRest = (f.slamRest || 0) - dt;
+  if (f.slamRest <= 0 && f.id !== undefined && falling < -3.2 && Math.min(p[J.neck].y, p[J.hip].y) < 0.16) { f.slamRest = 0.7; effect('slam', V(p[J.hip].x, 0.06, p[J.hip].z)); }
   if (!ripped) for (const i of [J.belly, J.waist]) { p[i].lerpVectors(p[J.hip], p[J.neck], 0.4); oldSpots[i].copy(p[i]); }
   for (let i = 0; i < JOINTS; i++) {
     v[i].subVectors(p[i], oldSpots[i]).divideScalar(dt);
@@ -3431,6 +3434,8 @@ function checkHits(hand, dt) {
     const a = before.at[i], b = now.at[i];
     const move = V().subVectors(b, a).sub(walked), speed = Math.min(12, move.length() / dt);
     if (speed < PUNCH_SPEED) continue;
+    // Reaching out with an open hand to grab someone is not a punch, unless it is quick
+    if (!hand.held && renderer.xr.isPresenting && !hand.wasGripping && speed < 2.2) continue;
     const direction = move.normalize();
     if (mapNumber > 0 && Math.abs(b.z - GONG.z) < 0.12 + now.r && Math.hypot(b.x - GONG.x, b.y - GONG.y) < GONG_SIZE) { hitGong(); buzz(hand, 0.8, 120); }
     for (const f of fighters) {
@@ -3448,23 +3453,30 @@ function checkHits(hand, dt) {
       // A cut works best when the edge leads. Hitting with the flat of the blade is more of a slap
       const edge = !w?.sharp || !renderer.xr.isPresenting ? 1 : Math.abs(V(0, 0, 1).applyQuaternion(hand.held.mesh.quaternion).dot(direction));
       const clean = glance ? 0 : clamp((edge - 0.2) / 0.45, 0, 1);
-      const damage = stab ? w.damage * 1.2 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) * (w.sharp ? 0.4 + 0.65 * clean : 1) : 7 * clamp(speed / 4, 0.5, 1.5);
+      const fist = !hand.held, heavy = fist && heavyPunch(hand, speed);
+      const damage = stab ? w.damage * 1.2 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) * (w.sharp ? 0.4 + 0.65 * clean : 1) : (heavy ? 17 : 10) * clamp(speed / 4, 0.5, 1.5);
       const sneaky = fromBehind(f, direction);
       // Fists and anything without an edge can knock people out
-      const blunt = w?.sharp ? (clean < 0.25 && !stab ? 9 : 0) : (hand.held ? w ? 16 + w.damage : 24 : 15 * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
-      const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : speed * 0.5;
-      hurtFighter(f, { cut: w?.sharp && !stab && !f.boss ? cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion), direction)) : undefined, dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 && clean > 0.4 ? SHARP | (hit.high ? HIGH : 0) : 0 });
+      const blunt = w?.sharp ? (clean < 0.25 && !stab ? 9 : 0) : (hand.held ? w ? 16 + w.damage : 24 : (heavy ? 24 : 17) * Math.sqrt(mine().fist)) * clamp(speed / 5, 0.4, 1.4);
+      const power = stab ? 0.8 : w ? speed * 0.22 + w.weight : fist ? speed * 0.62 + (heavy ? 1.2 : 0.3) : speed * 0.5;
+      hurtFighter(f, { cut: w?.sharp && !stab && !f.boss ? cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion), direction)) : undefined, dir: direction, power, zone: hit.zone, twist: twistSide(hit, direction), damage: damage * strength(w) * (sneaky ? 2.5 : 1), blunt, flags: w?.sharp && !stab && speed > 3 && clean > 0.4 ? SHARP | (hit.high ? HIGH : 0) : heavy && !f.boss && (f.type.poise < 2 || speed > 8) ? KNOCK : 0 });
+      // How hard it felt
+      const strong = stab ? 0.4 : heavy ? 1.6 : fist ? 0.45 + speed * 0.1 : (w?.sharp ? 0.3 : 0.55) + speed * 0.05 + (w?.weight ?? 0.3) * 0.25;
+      bang(f, V().copy(hit.centre).addScaledVector(out, hit.size * 0.9), direction, strong, !!w?.sharp && (stab || clean >= 0.25));
+      if (fist) { hand.thump = heavy ? 0.13 : 0.09; hand.thumpAt = V().copy(hand.pos); }
+      if (!renderer.xr.isPresenting) viewPunch = Math.min(1, strong * 0.7);
       hand.drag = 0.12;
       if (f.boss) { bossStruck(f, hit, out, w); if (w) buzz(hand, 1, 110); }
       else if (w?.sharp && (stab || clean >= 0.25)) {
         if (!stab && speed > 2) startSlash(hand, f, hit, direction);
         spray(hit.point, stab ? out : V().copy(direction).add(out), stab ? 10 : 5 + Math.round(clean * 5)); sound('slice', hit.point);
       } else if (w?.sharp) { burst(hit.point, 0xffd27a, 8, 2.4); sound(f.type.look?.plate && !hit.zone ? 'clang' : 'thud', hit.point); }
-      else { burst(hit.point, 0xffffff, 8, 2); sound('thud', hit.point); }
+      else burst(hit.point, 0xffffff, 6, 2);
       if (sneaky) burst(hit.point, 0xffe08a, 18, 3);
       if (stab) { hit.point.copy(b); startStab(hand, f, hit); buzz(hand, 1, 140); return; }
       hand.cooldowns[f.id] = 0.4;
-      buzz(hand, 0.9, 90);
+      buzz(hand, 1, heavy ? 170 : 110);
+      if (heavy) buzz(myHands[hand.side === 'left' ? 'right' : 'left'], 0.35, 60);
     }
   }
 }
@@ -3502,7 +3514,8 @@ function kick() {
       if (d > 1.25 || to.divideScalar(d || 1).dot(way) < 0.6) continue;
       landed = true;
       hurtFighter(f, { dir: way, power: 4.2, damage: 12 * mine().kick, blunt: 16, flags: KNOCK });
-      burst(V(j.x, Math.max(0.2, j.y), j.z).addScaledVector(way, -0.15), 0xffffff, 10, 2.5);
+      bang(f, V(j.x, Math.max(0.2, j.y), j.z).addScaledVector(way, -0.17), way, 1.4, false);
+      if (!renderer.xr.isPresenting) viewPunch = 1;
     }
     if (net.mode === 'client') send({ t: 'shove', p: pack(from), v: pack(way) }); else shoveObjects(from, way);
     sound(landed ? 'kick' : 'gust', eyePos);
@@ -3577,6 +3590,112 @@ function goToStart() {
   myHands.left.fresh = myHands.right.fresh = true;
 }
 
+
+// ===== IMPACT: what makes a hit feel like a hit =====
+// A flash and a ring where it lands, a layered thump, a short freeze of whoever was hit, and a hand that stops on contact.
+const HIT_STOP = 0.075;     // how long a normal hit freezes them, in seconds. Hard ones are longer
+const HEAVY_SPEED = 6;      // a fist this fast (metres per second) is a heavy punch
+const COMBO_TIME = 1.3;     // land three punches with less than this between them and the third is heavy
+function flatShape(points, middle) { // a flat shape that fans out from its middle, brighter in the centre
+  const P = [0, 0, 0], N = [0, 0, 1], C = [1, 1, 1], I = [], rim = new THREE.Color(middle);
+  points.forEach(([x, y], i) => { P.push(x, y, 0); N.push(0, 0, 1); C.push(rim.r, rim.g, rim.b); I.push(0, 1 + i, 1 + (i + 1) % points.length); });
+  return flatFrom(P, N, C, I);
+}
+function flatFrom(P, N, C, I) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.setIndex(I);
+  return g;
+}
+const starShape = flatShape(Array.from({ length: 22 }, (_, i) => { const a = i / 22 * Math.PI * 2, r = i % 2 ? 0.42 : [1, 0.72, 0.86, 0.66][(i / 2) % 4]; return [Math.sin(a) * r, Math.cos(a) * r]; }), 0xffc23a);
+const ringShape = (() => {
+  const P = [], N = [], C = [], I = [], n = 32;
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; for (const r of [0.92, 1]) { P.push(Math.sin(a) * r, Math.cos(a) * r, 0); N.push(0, 0, 1); C.push(1, 1, 1); } const k = i * 2, l = (i + 1) % n * 2; I.push(k, k + 1, l + 1, k, l + 1, l); }
+  return flatFrom(P, N, C, I);
+})();
+const flash = () => { const m = new THREE.Mesh(starShape, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })); m.visible = false; m.frustumCulled = false; scene.add(m); return m; };
+const impacts = Array.from({ length: 8 }, () => ({ star: flash(), ring: flash(), life: 0, long: 1, size: 0, spin: 0, at: V() }));
+for (const m of impacts) m.ring.geometry = ringShape;
+let nextImpact = 0, viewPunch = 0;
+// strong: 0.3 is a tap, 1 is a solid hit, 1.6 is as hard as it gets
+function impact(at, way, strong, sharp = false) {
+  const m = impacts[nextImpact++ % impacts.length];
+  Object.assign(m, { long: 0.15 + strong * 0.07, life: 0.15 + strong * 0.07, size: (sharp ? 0.07 : 0.09) + strong * (sharp ? 0.07 : 0.15), spin: Math.random() * 6.3 });
+  m.at.copy(at);
+  const hot = new THREE.Color(strong > 1.1 ? 0xffb02e : 0xfff0c0);
+  // Streaks fly off sideways and onwards, like the force carrying through
+  for (let i = 0; i < 6 + strong * 12; i++) {
+    const side = V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+    side.addScaledVector(way, 0.35 + Math.random() * 0.6 - side.dot(way));
+    addSpark(at, side.multiplyScalar((1.6 + strong * 2.6) * (0.5 + Math.random() * 0.8)), hot, 0.14 + Math.random() * 0.2, 3);
+  }
+  if (!sharp) thump(at, strong);
+}
+// Freezes someone for a blink, so the hit has weight
+function hitStop(f, strong) { if (stopped <= 0) f.hitStop = Math.max(f.hitStop || 0, Math.min(0.15, HIT_STOP * (0.45 + strong * 0.65))); }
+// Shows it here and tells everyone else. f is who was hit
+function bang(f, at, way, strong, sharp) {
+  strong = clamp(strong, 0.2, 1.6);
+  impact(at, way, strong, sharp); hitStop(f, strong);
+  const m = { t: 'bang', e: f.id, p: pack(at), v: pack(way), s: r3(strong), k: sharp ? 1 : 0 };
+  if (net.mode === 'host') tellAll(m); else send(m);
+}
+function hearBang(m) {
+  const p = vec(m.p), v = vec(m.v);
+  if (!p || !v || !Number.isFinite(m.s)) return false;
+  const s = clamp(m.s, 0.2, 1.6);
+  impact(p, v.normalize(), s, !!m.k);
+  if (fighters[m.e]) hitStop(fighters[m.e], s);
+  return true;
+}
+// A deep drop in pitch for the weight, a crack for the contact and a dull slap in between
+function thump(at, strong) {
+  if (!audio || audio.state !== 'running' || muted) return;
+  const now = audio.currentTime, loud = (0.28 + strong * 0.34) / (1 + at.distanceTo(eyePos) * 0.3), wobble = 0.9 + Math.random() * 0.2;
+  const fade = (source, v, time) => { const g = audio.createGain(); g.gain.setValueAtTime(v, now); g.gain.exponentialRampToValueAtTime(0.0001, now + time); source.connect(g).connect(audio.destination); };
+  const low = audio.createOscillator(), long = 0.13 + strong * 0.1;
+  low.frequency.setValueAtTime(190 * wobble, now); low.frequency.exponentialRampToValueAtTime(42, now + long * 0.8);
+  fade(low, loud, long); low.start(now); low.stop(now + long);
+  for (const [type, pitch, v, time] of [['bandpass', 2300 * wobble, 0.75, 0.035 + strong * 0.02], ['lowpass', 420, 0.9, 0.09 + strong * 0.05]]) {
+    const n = audio.createBufferSource(), cut = audio.createBiquadFilter();
+    n.buffer = noise; cut.type = type; cut.frequency.value = pitch; n.connect(cut); fade(cut, loud * v, time);
+    n.start(now, Math.random() * 0.5); n.stop(now + time);
+  }
+}
+function updateImpacts(dt) {
+  const eye = renderer.xr.isPresenting || !viewMode ? camera : viewCamera, face = eye.getWorldQuaternion(Q()), from = eye.getWorldPosition(V());
+  for (const m of impacts) {
+    if (m.life <= 0) { m.star.visible = m.ring.visible = false; continue; }
+    m.life -= dt;
+    const u = clamp(1 - m.life / m.long, 0, 1), away = m.at.distanceTo(from), most = Math.max(0.03, away * 0.34); // never fills your whole view
+    const pop = u < 0.2 ? 0.55 + u * 2.25 : 1 - (u - 0.2) * 0.55;
+    for (const s of [m.star, m.ring]) { s.visible = m.life > 0 && away > 0.16; s.quaternion.copy(face); s.position.copy(m.at).addScaledVector(V().subVectors(from, m.at).normalize(), Math.min(0.09, away * 0.3)); }
+    m.star.quaternion.multiply(Q().setFromAxisAngle(V(0, 0, 1), m.spin));
+    m.star.scale.setScalar(Math.min(most, m.size * pop)); m.star.material.opacity = u < 0.45 ? 1 : Math.max(0, 1 - (u - 0.45) / 0.55);
+    m.ring.scale.setScalar(Math.min(most * 1.3, m.size * (0.5 + 1.35 * Math.sqrt(u)))); m.ring.material.opacity = 0.85 * (1 - u);
+  }
+  // Without a headset the view gives a tiny jolt. Never in VR, where it would make you feel sick
+  viewPunch = Math.max(0, viewPunch - dt * 7);
+  if (!renderer.xr.isPresenting) { const want = (camera.aspect < 1 ? 85 : 70) - 5 * viewPunch; if (Math.abs(camera.fov - want) > 0.01) { camera.fov = want; camera.updateProjectionMatrix(); } }
+}
+// Your hand stops dead on whatever it hit, then catches up with your real one
+function stopHand(hand, dt) {
+  if (!(hand.thump > 0)) return;
+  hand.thump -= dt;
+  hand.pos.lerp(hand.thumpAt, 0.9 * clamp(hand.thump / 0.07, 0, 1));
+}
+// Which punches are the big ones: fast ones, and the third in a row
+function heavyPunch(hand, speed) {
+  const now = performance.now() / 1000;
+  punchCombo = now - lastPunch < COMBO_TIME ? punchCombo + 1 : 1;
+  lastPunch = now;
+  if (speed < HEAVY_SPEED && !(punchCombo >= 3 && speed > 3)) return false;
+  punchCombo = 0;
+  return true;
+}
+let punchCombo = 0, lastPunch = -9;
 // ===== PLAYER CLASSES =====
 // Everyone picks their own class in the book. 1 is normal, 1.5 is half as much again.
 // gear = what you carry and where it sits: hipL, hipR or back
@@ -3593,7 +3712,7 @@ const CLASSES = [
     look: { hood: 0x2f3f7a, robe: true, skirt: 0.78, shirt: 0x3a4d94, trousers: 0x23284a, trim: 0xd8b455, sleeves: 0.54, bracers: false }, about: ['Strong spells that', 'charge up quickly.'], perk: 'Can cast through the staff' },
   { name: 'Paladin', health: 1.5, speed: 0.88, weapon: 1.05, spell: 1, charge: 1, fist: 1, kick: 1.2, heal: 2, gear: [['mace', 'hipR'], ['shield', 'back']],
     look: { plate: true, helm: 'crest', shirt: 0xe7dfcc, steel: 0xd9c08a, cape: 0xe7dfcc, trousers: 0x4a4540 }, about: ['Slow but very hard to', 'knock out. Has a mace.'], perk: 'Heals twice as much, twice as often' },
-  { name: 'Monk', health: 1, speed: 1.25, weapon: 0.8, spell: 1, charge: 1.2, fist: 7.5, kick: 3.2, gear: [],
+  { name: 'Monk', health: 1, speed: 1.25, weapon: 0.8, spell: 1, charge: 1.2, fist: 5.2, kick: 3.2, gear: [],
     look: { style: 'bald', shirt: 0xc9742c, trousers: 0x8a4a22, shoes: 0x5a3d28, trim: 0xf0d9a0, sleeves: 0.16, skirt: 0.42, stubble: false }, about: ['Needs no weapons.', 'Fists and feet hit', 'like hammers.'], perk: 'Can knock arrows away by hand' },
 ];
 let myClass = 0;
@@ -4806,7 +4925,7 @@ const ZONES = ['body', 'head', 'armL', 'armR', 'legL', 'legR'];
 function makeFighter(id, type) {
   const f = { id, typeId: -1, type: {}, body: null, kind: null, spec: null, weapon: null, shield: null, maxHealth: 1, health: 1, speed: 0,
     pos: V(), yaw: Math.PI, vel: V(), lean: V(), leanVel: V(), twist: 0, twistVel: 0, headTip: V(), headTipVel: V(), stagger: 0, time: id * 1.3,
-    neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, draw: 0,
+    neck: V(), headPos: V(), state: 'off', t: 0, wait: 0, swings: 0, doneWith: 0, blade: [V(), V()], goal: null, armed: false, guard: 0, combo: 0, hitStop: 0, draw: 0,
     flop: Array.from({ length: JOINTS }, () => V()), holds: [], lift: 0, daze: 0, limbs: [0, 0, 0, 0, 0, 0], net: null, waiting: [], wounds: [], nextWound: 0, holes: [], nextHole: 0 };
   if (type < 0) f.body = { root: new THREE.Group(), head: new THREE.Group(), skin: {}, j: Array.from({ length: JOINTS }, () => V()), cut: 0, blink: 0, torsoTurn: Q() }; else setType(f, type);
   return f;
@@ -4952,6 +5071,7 @@ function applyHit(f, hit) {
     f.stagger = Math.min(1.3, f.stagger + 0.45 + side * 0.25);
   }
   const speed = V().copy(push).multiplyScalar(1 + p * 0.75);
+  if (blunt) speed.y = clamp(dir.y, 0, 1) * p * 0.8; // uppercuts lift them
   // Enough blunt hits knock them out cold
   if (blunt && !wasDead) f.daze += blunt * (zone === 1 ? 2.2 : zone > 1 ? 0.4 : 0.8);
   const asleep = blunt > 0 && !wasDead && f.state !== 'ko' && f.daze >= toughness(f);
@@ -4997,7 +5117,7 @@ function dropShield(f, push = V()) {
 }
 // Something everyone in the room should see and hear
 function effect(kind, at) {
-  if (kind === 'drops') fewDrops(at); else if (kind === 'chips') burst(at, 0xb0a894, 8, 2.6); else if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'cold') { burst(V().copy(at).add(V(0, 0.15, 0)), 0xffe14d, 12, 1.5); sound('cold', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
+  if (kind === 'drops') fewDrops(at); else if (kind === 'slam') { for (let i = 0; i < 16; i++) { const a = Math.random() * 6.3; addSpark(at, V(Math.sin(a) * 2, 0.5 + Math.random() * 0.6, Math.cos(a) * 2), new THREE.Color(0xb8a78c), 0.4, 3); } thump(at, 0.7); } else if (kind === 'chips') burst(at, 0xb0a894, 8, 2.6); else if (kind === 'block') { burst(at, 0xffd27a, 14, 3); sound('clang', at); } else if (kind === 'cold') { burst(V().copy(at).add(V(0, 0.15, 0)), 0xffe14d, 12, 1.5); sound('cold', at); } else if (kind === 'blink') { burst(at, 0xc06bff, 26, 2.4); sound('lift', at); }
   if (net.mode === 'host') tellAll({ t: 'fx', k: kind, p: pack(at) });
 }
 function knockCold(f, speed) {
@@ -5153,8 +5273,16 @@ function swingPose(f) {
 }
 
 function updateFighter(f, dt) {
-  if (f.boss) { updateBoss(f, stopped > 0 ? 0 : dt); return; }
+  if (f.boss) { f.hitStop = 0; updateBoss(f, stopped > 0 ? 0 : dt); return; }
   f.body.root.visible = f.state !== 'off';
+  if (f.state === 'off') f.hitStop = 0;
+  if (f.hitStop > 0) { // frozen for a blink by a hit, shaking and lit up
+    f.hitStop -= dt;
+    const on = f.hitStop > 0, far = on ? 0.012 : 0;
+    f.body.root.position.set((Math.random() - 0.5) * 2 * far, (Math.random() - 0.5) * far, (Math.random() - 0.5) * 2 * far);
+    f.body.skin.material.color.set(0xffffff).multiplyScalar(on ? 1.4 : 1);
+    if (on) return;
+  }
   if (f.state === 'off' || stopped > 0) return; // nothing moves while time is stopped
   f.t += dt;
   const boss = net.mode !== 'client';
@@ -6219,6 +6347,7 @@ function updatePlayer(dt) {
     carry(hand, dt);
     updateHolds(hand, dt);
     checkHits(hand, dt);
+    stopHand(hand, dt);
     hand.wasTrigger = trigger > 0.6;
     if (hand.charge > 0 && !bends) curls = [0.3, 0.45, 0.4, 0.4, 0.4];
     if (hand.held && !hand.arriving) curls = curls.map((_, i) => hand.held.curl * (i ? 1 : 0.8));
@@ -6376,7 +6505,7 @@ function hostHears(id, m) {
     }
   } else if (m.t === 'hit' && e) {
     const d = vec(m.d);
-    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127, cut: cutFrom(m.a) }); if (!(m.f & PIERCE)) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
+    if (d && numbers([m.w, m.s, m.m, m.z, m.f, m.b], 6) && ZONES[m.z]) { applyHit(e, { dir: d, power: clamp(m.w, 0, 5), zone: m.z, twist: clamp(m.s, -1, 1), damage: clamp(m.m, 0, 150), blunt: clamp(m.b, 0, 70), flags: m.f & 127, cut: cutFrom(m.a) }); if (!(m.f & PIERCE) && m.f & SHARP) sound(m.f & SHARP ? 'slice' : 'thud', e.neck); }
   } else if (m.t === 'parry' && e && e.state === 'swing') { parried(e); sound('clang', e.neck); }
   else if (m.t === 'hold' && e && SIDES.includes(m.side) && Number.isInteger(m.part) && !e.boss && e.body.j[m.part]) {
     const blade = Number.isInteger(m.item) ? objects[m.item] : null;
@@ -6384,6 +6513,7 @@ function hostHears(id, m) {
   } else if (m.t === 'free' && e && SIDES.includes(m.side)) { if (!Number.isInteger(m.item)) dropCarried(id, m.side, vec(m.v)); dropHold(e, id, m.side, Number.isInteger(m.item) ? m.item : null, vec(m.v) && vec(m.v).length() < 12 ? vec(m.v) : null); }
   else if (m.t === 'sever' && e && LIMBS[m.z] && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) { const v = vec(m.v); sever(e, m.z, v ? v.normalize() : V(0, 0, 1), cutFrom(m.a)); }
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
+  else if (m.t === 'bang' && e) { if (hearBang(m)) tellAll(m, id); }
   else if (m.t === 'hole' && e) { if (hearHole(m)) tellAll(m, id); }
   else if (m.t === 'look') { if (performance.now() - (f.dressed || -9e9) > 300) { f.dressed = performance.now(); addFriend(id, f.name, m.l); tellAll(roster()); } }
   else if (m.t === 'rule') useRule(m.a);
@@ -6427,6 +6557,7 @@ function clientHears(m) {
   } else if (m.t === 'cast') { if (m.by !== net.id) hearCast(m); }
   else if (m.t === 'mark') hearMark(m);
   else if (m.t === 'hole') hearHole(m);
+  else if (m.t === 'bang') hearBang(m);
   else if (m.t === 'lob') { const p = vec(m.p), to = vec(m.to); if (p && to && m.d > 0.2 && m.d < 4) lob([0, 1, 2].includes(m.k) ? m.k : 0, p, to, m.d, false); }
   else if (m.t === 'fx') { const p = vec(m.p); if (p) effect(m.k, p); }
   else if (m.t === 'shot') { const p = vec(m.p), v = vec(m.v); if (p && v && v.length() > 0.1 && Number.isFinite(m.h)) shoot(m.k ? 1 : 0, p, v.normalize(), clamp(m.h, 0, 2)); }
@@ -6964,6 +7095,7 @@ function update(dt) {
   updatePieces(world);
   updateSprays(world);
   updateSparks(world);
+  updateImpacts(dt);
   updateAir(world);
   updateAmbience(dt);
   updateBook(dt);
