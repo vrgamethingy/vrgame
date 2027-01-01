@@ -24,6 +24,8 @@
   #card h1 { margin: 0 0 14px; font-size: 27px; }
   #card label { display: block; font-weight: 600; margin: 0 0 6px; }
   #card input { width: 100%; min-width: 0; box-sizing: border-box; height: 46px; padding: 0 12px; border: 2px solid #b9aa92; border-radius: 10px; background: #fff; color: var(--ink); font: 17px system-ui, sans-serif; }
+  #card select { width: 100%; height: 46px; padding: 0 10px; border: 2px solid #b9aa92; border-radius: 10px; background: #fff; color: var(--ink); font: 16px system-ui, sans-serif; }
+  #voicestatus { min-height: 22px; margin: 0 0 12px; line-height: 1.4; }
   #card button { background: #dfd1b8; }
   #card button.main { background: var(--ember); }
   .row { display: flex; gap: 8px; margin: 10px 0; }
@@ -71,6 +73,11 @@
   <div class="row"><button id="class">Class: Adventurer</button><button id="looks">Change your look</button></div>
   <div class="row"><button id="view">Change view</button><button id="reset">Reset items</button></div>
   <div class="row"><button id="mute">Sound: on</button><button id="slow">Slow motion</button></div>
+  <label for="voicekind">Pain sounds: use your own</label>
+  <div class="row"><select id="voicekind"></select></div>
+  <div class="row"><button id="voicerec">Record</button><button id="voicefile">Choose files</button><button id="voiceclear">Clear</button></div>
+  <input id="voicefiles" type="file" accept="audio/*" multiple hidden>
+  <div id="voicestatus" role="status"></div>
   <div class="row"><button id="shorter">Height −</button><button id="taller">Height +</button></div>
 </div></div>
 
@@ -102,7 +109,7 @@ const PLAYER_LOOK  = { skin: 0xc98d63, hair: 0x2b211d, shirt: 0x2f6fb0, trousers
 const FRIEND_SHIRTS = [0x2f6fb0, 0x2e8b57, 0x8a4fb0, 0xc9a227, 0xb04f6f, 0x3b9aa0];
 const RUN_SPEED    = 1.9;   // how many times faster running is
 const JUMP_SPEED   = 3.9;   // how hard you jump off the ground, in metres per second
-const GAME_VERSION = 22;     // everyone in a room needs the same version
+const GAME_VERSION = 24;     // everyone in a room needs the same version
 
 // ===== SCENE =====
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -130,22 +137,59 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1); // softer edges, smoother on Quest 2
+
+// Real shadows from people, weapons and anything you can pick up. They follow you round the map
+const SHADOW_REACH = 7;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false; // redrawn every other frame, to save work
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -SHADOW_REACH, right: SHADOW_REACH, top: SHADOW_REACH, bottom: -SHADOW_REACH, near: 1, far: 26 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.025;
+scene.add(sun.target);
+const SUN_WAY = V(3, 6, 4).normalize().multiplyScalar(13);
+function followSun(at) {
+  const step = SHADOW_REACH * 2 / 1024 * 16, x = Math.round(at.x / step) * step, z = Math.round(at.z / step) * step; // moves in whole steps, so edges do not shimmer
+  sun.target.position.set(x, 0, z); sun.position.copy(SUN_WAY).add(sun.target.position);
+}
+let shadowTurn = false, slowFor = 0, shadowGrace = 6;
+function updateSun(at, dt) {
+  shadowTurn = !shadowTurn;
+  if (shadowTurn) { followSun(at); renderer.shadowMap.needsUpdate = true; }
+  // If the headset cannot keep up for a few seconds, shadows are the first thing to go
+  if (!shadowsOn || !renderer.xr.isPresenting) { slowFor = 0; shadowGrace = 6; return; }
+  if ((shadowGrace -= dt) > 0) return;
+  slowFor = dt > 1 / 55 ? slowFor + dt : Math.max(0, slowFor - dt * 0.7);
+  if (slowFor > 4) { setShadows(false, false); slowFor = 0; }
+}
+let shadowsOn = true;
+try { shadowsOn = localStorage.getItem('ironyard-shadows') !== '0'; } catch {}
+function setShadows(on, remember = true) {
+  shadowsOn = on;
+  sun.castShadow = on;
+  for (const s of roundShadows) s.material.opacity = on ? 0.13 : 0.25;
+  if (remember) try { localStorage.setItem('ironyard-shadows', on ? '1' : '0'); } catch {}
+}
 document.body.prepend(renderer.domElement);
 
-// Cartoon shading: light is either bright, half shaded or in shadow. Everything uses it, so it all matches
+// Soft shading: a smooth roll from light to shade, with a little warmth where they meet
 const steps = document.createElement('canvas');
-steps.width = 10; steps.height = 1;
-[118, 118, 118, 118, 118, 188, 250, 250, 250, 250].forEach((v, i) => { const g = steps.getContext('2d'); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i, 0, 1, 1); });
+steps.width = 64; steps.height = 1;
+for (let i = 0; i < 64; i++) { const u = clamp((i / 63 - 0.36) / 0.5, 0, 1), v = Math.round(112 + 143 * u * u * (3 - 2 * u)), g = steps.getContext('2d'); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i, 0, 1, 1); }
 const toonSteps = new THREE.CanvasTexture(steps);
-toonSteps.minFilter = toonSteps.magFilter = THREE.NearestFilter;
+toonSteps.minFilter = toonSteps.magFilter = THREE.LinearFilter;
 toonSteps.generateMipmaps = false;
 const toon = (options) => new THREE.MeshToonMaterial({ gradientMap: toonSteps, ...options });
 const paint = (color) => toon({ color });
 function part(geometry, material, parent = scene) {
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.receiveShadow = !!material.gradientMap;
   parent.add(mesh);
   return mesh;
 }
+const castsShadow = (mesh) => { mesh.castShadow = true; mesh.receiveShadow = false; return mesh; };
 const addPart = part;
 
 // Joins many small shapes into one, which runs much faster on a headset
@@ -179,15 +223,19 @@ function bake(group) {
   g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
   g.setIndex(I);
   const mesh = new THREE.Mesh(g, bakedPaint);
+  mesh.receiveShadow = true;
   mesh.position.copy(group.position);
   mesh.quaternion.copy(group.quaternion);
   return mesh;
 }
 
 // Soft dark circle under things, so you can judge where they are
+const roundShadows = [];
 function makeShadow(size, parent = scene) {
   const s = part(new THREE.CircleGeometry(size, 20), new THREE.MeshBasicMaterial({ color: 0x1c1613, transparent: true, opacity: 0.25, depthWrite: false }), parent);
   s.rotation.x = -Math.PI / 2;
+  if (shadowsOn) s.material.opacity = 0.13;
+  roundShadows.push(s);
   return s;
 }
 
@@ -307,6 +355,7 @@ const SOUNDS = { // [tone frequencies], tone length, noise filter, noise length,
   back: [[330, 440], 0.4, 1400, 0.45, 0.14],
   unslice: [[240, 480], 0.22, 4200, 0.16, 0.2],
   string: [[190, 95], 0.06, 2600, 0.04, 0.1],
+  stickin: [[180, 92], 0.09, 1900, 0.07, 0.5],
   creak: [[140, 97], 0.12, 1500, 0.1, 0.4],
   squish: [[70, 48], 0.22, 900, 0.3, 0.75],
   win: [[392, 494, 587], 0.9, 100, 0.01, 0.12],
@@ -386,7 +435,7 @@ function updateAmbience(dt) {
 // Every cry is worked out the way a real voice is: vocal cords that open and close (a little unevenly, like real ones),
 // breath rushing through them, and a throat and mouth that change shape. Three takes of each for men and for women,
 // made one at a time in the background when the game starts.
-const VOICE_RATE = 22050;
+const VOICE_RATE = 32000;
 const MOUTHS = { ah: [760, 1220, 2550], aa: [690, 1620, 2500], uh: [600, 1120, 2400], oh: [490, 860, 2380], oo: [340, 780, 2250], er: [500, 1280, 1720], mm: [260, 1000, 2150], eh: [560, 1750, 2520] };
 // [seconds, pitch over time, mouth over time, loudness over time, breath over time, roughness, how loud it is played]
 const CRIES = {
@@ -400,6 +449,13 @@ const CRIES = {
   gasp: [0.62, [1, 1], ['eh', 'uh'], [0, 0.35, 0.9, 0.5, 0], [2, 2], 0, 0.4],
 };
 const CRY_NAMES = Object.keys(CRIES);
+// Animals use the same throat with different sizes: [..., how high the voice is, how small the throat is]
+const GROWLS = {
+  snarl: [0.75, [1, 1.25, 1.1, 0.9], ['er', 'aa', 'er'], [0, 0.8, 1, 0.8, 0], [0.7, 0.5, 0.6, 0.8], 1, 0.9, 92, 1.1], growl: [1.5, [1, 1.05, 0.96, 1.04, 0.95], ['mm', 'er', 'mm'], [0, 0.7, 1, 0.8, 0.9, 0], [0.5, 0.4, 0.5], 1, 0.5, 64, 1],
+  yelp: [0.26, [1.1, 1.9, 1.5, 0.9], ['eh', 'aa', 'eh'], [0, 1, 0.8, 0.2, 0], [0.2, 0.1, 0.3], 0.18, 0.85, 430, 1.35], whine: [1.0, [1.25, 1.6, 1.35, 1.5, 0.95], ['eh', 'mm', 'eh'], [0, 0.7, 0.9, 0.6, 0.3, 0], [0.2, 0.1, 0.2, 0.5], 0.14, 0.6, 400, 1.35], howl: [2.6, [0.8, 1.3, 1.5, 1.52, 1.48, 1.1, 0.8], ['oo', 'oh', 'oh', 'oo'], [0, 0.6, 1, 1, 0.9, 0.6, 0], [0.2, 0.12, 0.12, 0.2], 0.1, 0.7, 300, 1],
+  roar: [1.6, [1, 1.35, 1.25, 1.05, 0.75], ['er', 'ah', 'ah', 'oh'], [0, 0.9, 1, 0.95, 0.6, 0], [0.6, 0.5, 0.6, 0.9], 1, 1.15, 74, 0.64], huff: [0.45, [1.1, 1, 0.8], ['uh', 'oh'], [0, 1, 0.5, 0], [1.6, 1, 1.4], 0.9, 0.8, 80, 0.66], bawl: [1.5, [1.2, 1.4, 1.1, 0.7], ['ah', 'oh', 'uh'], [0, 1, 0.8, 0.4, 0], [0.4, 0.5, 0.9], 0.85, 0.95, 105, 0.68],
+};
+const WOLF_SAYS = { grunt: 'yelp', oof: 'yelp', yell: 'yelp', scream: 'whine', death: 'whine', moan: 'whine', effort: 'snarl', gasp: 'growl' }, BEAR_SAYS = { grunt: 'huff', oof: 'huff', yell: 'roar', scream: 'bawl', death: 'bawl', moan: 'huff', effort: 'roar', gasp: 'huff' };
 const onCurve = (list, u) => { const x = u * (list.length - 1), i = Math.min(list.length - 2, Math.floor(x)), k = x - i, s = k * k * (3 - 2 * k); return list[i] + (list[i + 1] - list[i]) * s; };
 // A sharp filter that rings at one pitch: one bump in the shape of the throat
 function ringer() {
@@ -408,34 +464,41 @@ function ringer() {
 }
 function levelOut(d, peak) { let most = 0; for (const v of d) most = Math.max(most, Math.abs(v)); if (most > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / most; return d; }
 function makeCry(name, lady) {
-  const [time, pitch, mouth, loud, breath, rough] = CRIES[name], rnd = Math.random, vary = 0.94 + rnd() * 0.12;
-  const long = time * (0.88 + rnd() * 0.26), n = Math.floor(long * VOICE_RATE), out = new Float32Array(n), size = lady ? 1.17 : 1, base = (lady ? 208 : 116) * vary, voiced = name !== 'gasp';
-  const path = [0, 1, 2].map((q) => mouth.map((m) => MOUTHS[m][q] * size * (0.95 + rnd() * 0.1))), throat = [ringer(), ringer(), ringer(), ringer(), ringer()];
-  const sway = rnd() * 6, swayRate = 5 + rnd() * 1.5;
-  let phase = 0, beat = 1, push = 1, flow = 0, drift = 0, soft = 0, wander = 0;
+  const [time, pitch0, mouth, loud0, breath, rough, , beastPitch, beastSize] = CRIES[name] || GROWLS[name], rnd = Math.random, vary = 0.93 + rnd() * 0.14;
+  const big = ['yell', 'scream', 'death'].includes(name), long = time * (0.82 + rnd() * 0.36), n = Math.floor(long * VOICE_RATE), out = new Float32Array(n), size = beastSize || (lady ? 1.17 : 1), base = (beastPitch || (lady ? 196 : 104)) * vary, voiced = name !== 'gasp';
+  const pitch = pitch0.map((p) => p * (0.91 + rnd() * 0.18)), loud = loud0.map((l, i) => i && i < loud0.length - 1 ? l * (0.72 + rnd() * 0.42) : l); // never the same twice
+  if (name !== 'gasp' && loud.length > 4 && rnd() < 0.45) loud[2 + Math.floor(rnd() * (loud.length - 4))] *= 0.22; // catches in the throat, like "a-argh"
+  const path = [0, 1, 2].map((q) => mouth.map((m) => MOUTHS[m][q] * size * (0.92 + rnd() * 0.16))), throat = [ringer(), ringer(), ringer(), ringer(), ringer()], chest = ringer();
+  const breaks = big ? Array.from({ length: 1 + Math.floor(rnd() * 2) }, () => [0.15 + rnd() * 0.65, 0.03 + rnd() * 0.07, rnd() < 0.6 ? 0.62 + rnd() * 0.15 : 1.35 + rnd() * 0.2]) : []; // where the voice cracks
+  const gravel = 48 + rnd() * 34, gravelly = rough * (big ? 0.75 : 0.5), sway = rnd() * 6, swayRate = 4 + rnd() * 2.5;
+  let phase = 0, beat = 1, push = 1, flow = 0, drift = 0, wander = 0, soft = 0, dull = 0, dull2 = 0, odd = 0, sub = 0, rasp = 0, crack = 1;
+  chest.tune(190 * size, 160);
   for (let i = 0; i < n; i++) {
-    const u = i / n, t = i / VOICE_RATE;
-    if (i % 24 === 0) {
-      drift += (rnd() - 0.5) * 0.012 - drift * 0.04; wander += (rnd() - 0.5) * 0.07 - wander * 0.05;
+    const u = i / n, t = i / VOICE_RATE, power = onCurve(loud, u);
+    if (i % 32 === 0) {
+      drift += (rnd() - 0.5) * 0.022 - drift * 0.035; wander += (rnd() - 0.5) * 0.09 - wander * 0.04;
+      const b = breaks.find(([a, w]) => u > a && u < a + w); crack += ((b ? b[2] : 1) - crack) * 0.35;
+      sub += ((rnd() < 0.5 ? rough : 0) - sub) * 0.02; // the voice doubles up and growls now and then
     }
-    const f0 = base * onCurve(pitch, u) * (1 + drift + (long > 0.7 ? 0.014 * Math.sin(t * swayRate * 6.283 + sway) : 0));
-    if (i % 24 === 0) {
-      const f1 = onCurve(path[0], u) * (1 + wander * 0.3);
-      throat[0].tune(Math.max(f1, f0 * 1.04), 75 + f0 * 0.12); throat[1].tune(onCurve(path[1], u) * (1 + wander * 0.4), 105); throat[2].tune(onCurve(path[2], u), 170); throat[3].tune(3450 * size, 260); throat[4].tune(4500 * size, 420);
+    const f0 = base * onCurve(pitch, u) * crack * (1 + drift + (long > 0.7 ? 0.018 * Math.sin(t * swayRate * 6.283 + sway) : 0));
+    if (i % 32 === 0) {
+      throat[0].tune(Math.max(onCurve(path[0], u) * (1 + wander * 0.3), f0 * 1.03), 95 + f0 * 0.16); throat[1].tune(onCurve(path[1], u) * (1 + wander * 0.5), 130); throat[2].tune(onCurve(path[2], u) * (1 + wander * 0.3), 200); throat[3].tune(3350 * size, 300); throat[4].tune(4400 * size, 480);
     }
     phase += f0 * beat / VOICE_RATE;
-    if (phase >= 1) { phase -= 1; push = 1 - rough * (rnd() < 0.5 ? 0.42 * rnd() : 0.08); beat = 1 + (rnd() - 0.5) * (0.012 + rough * 0.05) * (1 + 3 * Math.max(0, u - 0.75)); } // no two beats are the same
-    // The vocal cords: open slowly, snap shut, rest
-    const rise = 0.42, fall = 0.17, g = phase < rise ? 0.5 * (1 - Math.cos(Math.PI * phase / rise)) : phase < rise + fall ? Math.cos(Math.PI / 2 * (phase - rise) / fall) : 0;
-    const buzz = (g - flow) * VOICE_RATE / f0 * 0.09 * push; flow = g;
-    const hiss = rnd() * 2 - 1; soft += (hiss - soft) * 0.55; // breath, strongest while the cords are open
-    let x = (voiced ? buzz : 0) + (hiss * 0.6 + (hiss - soft) * 0.5) * onCurve(breath, u) * 0.16 * (voiced ? 0.35 + 0.65 * g : 1);
+    if (phase >= 1) { phase -= 1; odd = 1 - odd; push = (1 - rough * 0.5 * rnd() ** 2) * (1 - 0.75 * sub * odd); beat = 1 + (rnd() - 0.5) * (0.02 + rough * 0.085) * (1 + 3 * Math.max(0, u - 0.72)); }
+    const rise = 0.4 - 0.08 * power, fall = 0.15, g = phase < rise ? 0.5 * (1 - Math.cos(Math.PI * phase / rise)) : phase < rise + fall ? Math.cos(Math.PI / 2 * (phase - rise) / fall) : 0;
+    let buzz = (g - flow) * VOICE_RATE / f0 * 0.09 * push; flow = g;
+    const bright = 0.16 + 0.62 * Math.min(1, power); dull += (buzz - dull) * bright; dull2 += (dull - dull2) * Math.min(1, bright * 1.5); buzz = dull2; // quiet is muffled, loud is piercing
+    const hiss = rnd() * 2 - 1; soft += (hiss - soft) * 0.5; rasp += (hiss - rasp) * 0.12;
+    const growl = 1 - gravelly * (0.5 + 0.5 * Math.sin(6.283 * gravel * t + rasp * 2.5)) * (0.5 + 0.5 * power), air = (hiss * 0.5 + (hiss - soft) * 0.6) * onCurve(breath, u) * 0.19;
+    let x = (voiced ? buzz * growl : 0) + air * (voiced ? 0.45 + 0.55 * g : 1) + (voiced ? rough * 0.05 * (hiss - soft) * Math.abs(buzz) * 6 : 0);
+    if (t < 0.018 && voiced) x += hiss * 0.12 * (1 - t / 0.018); // the throat pops open
+    const body = chest.run(x);
     for (const r of throat) x = r.run(x);
-    out[i] = x * onCurve(loud, u) * Math.min(1, i / 160);
+    out[i] = (x + body * 0.16) * (0.12 + 0.88 * power) * Math.min(1, i / 130) * Math.min(1, (n - i) / (VOICE_RATE * 0.06));
   }
   levelOut(out, 1);
-  if (rough) { const hard = 1.2 + rough * 1.9; let last = 0; for (let i = 0; i < n; i++) { const v = Math.tanh(out[i] * hard); out[i] = v * 0.82 + (v - last) * 0.5; last = v; } } // strained and a bit bright
-  for (let i = 0; i < 220; i++) out[n - 1 - i] *= i / 220;
+  if (rough) { const hard = 1.1 + rough * 1.7; let last = 0; for (let i = 0; i < n; i++) { const a = Math.tanh(out[i] * hard + 0.12) - Math.tanh(0.12); out[i] = a * 0.8 + (a - last) * 0.55; last = a; } } // strained
   return levelOut(out, 0.9);
 }
 // Feet, armour, falling bodies and weapons cutting the air
@@ -462,6 +525,7 @@ function makeNoise(kind) {
 // ----- Making them ready, a little at a time -----
 const takes = {}, TAKES = 3, toRecord = [];
 for (const name of CRY_NAMES) for (let i = 0; i < TAKES; i++) toRecord.push([name, 'm'], [name, 'f']);
+for (const name of Object.keys(GROWLS)) toRecord.push([name, 'a'], [name, 'a']);
 for (const kind of ['step', 'step', 'step', 'armour', 'armour', 'fall', 'fall', 'swoosh', 'swoosh', 'clank', 'clank', 'step']) toRecord.unshift([kind, '']);
 function keepTake(name, who, d) {
   if (!audio) return;
@@ -474,7 +538,7 @@ let recording = false, recordRest = 0;
 function startRecording() { // done on another thread, so the game never waits for it
   recording = true;
   try {
-    const code = 'const VOICE_RATE = ' + VOICE_RATE + ', MOUTHS = ' + JSON.stringify(MOUTHS) + ', CRIES = ' + JSON.stringify(CRIES) + ', onCurve = ' + onCurve + ', makeTake = ' + makeTake + ';\n' + [ringer, levelOut, makeCry, makeNoise].join('\n') + '\nonmessage = (e) => { for (const [name, who] of e.data) { const d = makeTake(name, who); postMessage([name, who, d], [d.buffer]); } };';
+    const code = 'const VOICE_RATE = ' + VOICE_RATE + ', MOUTHS = ' + JSON.stringify(MOUTHS) + ', CRIES = ' + JSON.stringify(CRIES) + ', GROWLS = ' + JSON.stringify(GROWLS) + ', onCurve = ' + onCurve + ', makeTake = ' + makeTake + ';\n' + [ringer, levelOut, makeCry, makeNoise].join('\n') + '\nonmessage = (e) => { for (const [name, who] of e.data) { const d = makeTake(name, who); postMessage([name, who, d], [d.buffer]); } };';
     const helper = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
     let left = toRecord.length;
     helper.onmessage = (e) => { keepTake(...e.data); if (!--left) helper.terminate(); };
@@ -514,9 +578,11 @@ function play(key, at, volume, rate = 1, done) {
   s.start(); s.onended = done;
   return true;
 }
-function voice(name, at, { lady = false, rate = 1 } = {}) {
+function voice(name, at, { lady = false, rate = 1, says = null } = {}) {
   if (talking > 6) return;
-  if (play(name + (lady ? 'f' : 'm'), at, CRIES[name][6] * 0.95, rate * (0.96 + Math.random() * 0.08), () => { talking--; })) talking++;
+  if (says) { const s = says[name] || name; if (play(s + 'a', at, GROWLS[s][6] * 1.05, rate * (0.94 + Math.random() * 0.12), () => { talking--; })) talking++; return; }
+  const own = ownKind(name), key = own ? own + 'own' : name + (lady ? 'f' : 'm');
+  if (play(key, at, CRIES[name][6] * (own ? 1.1 : 0.95), (own && lady ? 1.14 : 1) * rate * (0.96 + Math.random() * 0.08), () => { talking--; })) talking++;
 }
 function bodyNoise(name, at, volume, rate = 1) {
   if (noises > 9 || at.distanceTo(eyePos) > 14) return;
@@ -525,7 +591,7 @@ function bodyNoise(name, at, volume, rate = 1) {
 // Footsteps, armour, swinging weapons and falling over. Everyone works this out for themselves
 function updateBodySounds(dt) {
   if (!audio || audio.state !== 'running') return;
-  if (!recording) startRecording(); else recordHere(1 / 72);
+  if (!recording) { startRecording(); loadOwn(); } else recordHere(1 / 72);
   const l = audio.listener, way = camera.getWorldDirection(V());
   if (l.positionX) { l.positionX.value = eyePos.x; l.positionY.value = eyePos.y; l.positionZ.value = eyePos.z; l.forwardX.value = way.x; l.forwardY.value = way.y; l.forwardZ.value = way.z; l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0; } else if (l.setPosition) { l.setPosition(eyePos.x, eyePos.y, eyePos.z); l.setOrientation(way.x, way.y, way.z, 0, 1, 0); }
   if (dt <= 0) return;
@@ -544,11 +610,11 @@ function updateBodySounds(dt) {
     if (floppy(f) && h.high - y > dt * 1.4 && y < 0.24 * z && h.rest <= 0) { h.rest = 0.5; bodyNoise('fall', f.body.j[J.hip], 0.75 * z, deep); if (metal) bodyNoise('clank', f.neck, 0.22, deep); }
     h.high = y;
     if (f.state !== h.state) {
-      if (f.state === 'swing') { bodyNoise('swoosh', f.neck, 0.4, deep * (f.kind === 'dagger' ? 1.35 : 1)); if (Math.random() < 0.65 && !(f.body.cut & CUT.head)) voice('effort', f.headPos, voiceOf(f)); }
+      if (f.state === 'swing') { bodyNoise('swoosh', f.neck, 0.4, deep * (f.kind === 'dagger' ? 1.35 : 1)); if ((f.type.beast || Math.random() < 0.65) && !(f.body.cut & CUT.head)) voice('effort', f.headPos, voiceOf(f)); }
       h.state = f.state;
     }
     h.breath -= dt; // out of breath when they are hurt
-    if (h.breath <= 0) { h.breath = 1.6 + Math.random() * 1.4; if (steady && net.mode !== 'client' && f.health < f.maxHealth * 0.5 && !f.dummy && f.headPos.distanceTo(eyePos) < 5) voice('gasp', f.headPos, voiceOf(f)); }
+    if (h.breath <= 0) { h.breath = 1.6 + Math.random() * 1.4; if (steady && (f.type.beast || net.mode !== 'client' && f.health < f.maxHealth * 0.5) && !f.dummy && f.headPos.distanceTo(eyePos) < 5) voice('gasp', f.headPos, voiceOf(f)); }
   }
 }
 // ----- The clock you hear while time is stopped -----
@@ -571,6 +637,42 @@ function updateTicking(dt) {
   nextTick = stopped < 2 ? 0.25 : 0.5;
   tock = !tock;
   tickSound(tock, stopped < 2 ? 1.25 : 1);
+}
+
+// ----- Your own recordings -----
+// Record with the microphone, or pick audio files. They are kept in this browser only, and replace the made-up voices.
+const OWN_RATE = 16000, OWN_MOST = 4, OWN_LONG = 2.5;
+const OWN_KINDS = [['grunt', 'Small hit: "ugh"'], ['yell', 'Big hit: "aargh"'], ['scream', 'Scream'], ['death', 'Beaten'], ['moan', 'Groan'], ['effort', 'Swinging: "hya"']];
+// If one kind is missing, the closest recording is used instead
+const CLOSEST = { grunt: ['grunt', 'yell'], oof: ['grunt', 'yell'], yell: ['yell', 'scream', 'grunt'], scream: ['scream', 'yell'], death: ['death', 'scream', 'yell'], moan: ['moan'], effort: ['effort'], gasp: [] };
+let ownVoices = {};
+try { const v = JSON.parse(localStorage.getItem('ironyard-voices')); if (v && typeof v === 'object') for (const [k] of OWN_KINDS) if (Array.isArray(v[k])) ownVoices[k] = v[k].filter((x) => typeof x === 'string').slice(0, OWN_MOST); } catch {}
+const ownKind = (name) => CLOSEST[name].find((k) => takes[k + 'own']?.length);
+function loadOwn() { // turns the saved text back into sound
+  for (const [k] of OWN_KINDS) {
+    delete takes[k + 'own'];
+    for (const text of ownVoices[k] || []) {
+      try { const raw = atob(text), b = audio.createBuffer(1, raw.length, OWN_RATE), d = b.getChannelData(0); for (let i = 0; i < raw.length; i++) { const s = (raw.charCodeAt(i) - 128) / 127; d[i] = Math.sign(s) * s * s; } (takes[k + 'own'] ||= []).push(b); } catch {}
+    }
+  }
+}
+// Cuts the silence off both ends, makes it loud and small, and keeps it
+function keepOwn(kind, buffer) {
+  const n = buffer.length, mono = new Float32Array(n);
+  for (let c = 0; c < buffer.numberOfChannels; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buffer.numberOfChannels; }
+  let peak = 0; for (const s of mono) peak = Math.max(peak, Math.abs(s));
+  if (peak < 0.01) return 'I could not hear anything in that one.';
+  let a = mono.findIndex((s) => Math.abs(s) > peak * 0.07), z = n - 1; while (z > a && Math.abs(mono[z]) < peak * 0.04) z--;
+  a = Math.max(0, a - Math.floor(buffer.sampleRate * 0.01)); z = Math.min(z + Math.floor(buffer.sampleRate * 0.03), a + Math.floor(buffer.sampleRate * OWN_LONG));
+  const step = buffer.sampleRate / OWN_RATE, size = Math.floor((z - a) / step);
+  if (size < OWN_RATE * 0.06) return 'That one was too short.';
+  let text = '';
+  for (let i = 0; i < size; i++) { let s = 0; const from = Math.floor(a + i * step), to = Math.max(from + 1, Math.floor(a + (i + 1) * step)); for (let q = from; q < to; q++) s += mono[q] || 0; s = s / (to - from) / peak * 0.95 * Math.min(1, (size - i) / 400); text += String.fromCharCode(Math.round(128 + 127 * Math.sign(s) * Math.sqrt(Math.abs(s)))); }
+  const list = ownVoices[kind] ||= [];
+  list.push(btoa(text)); while (list.length > OWN_MOST) list.shift();
+  try { localStorage.setItem('ironyard-voices', JSON.stringify(ownVoices)); } catch { list.pop(); loadOwn(); return 'There is no room left. Clear some first.'; }
+  loadOwn();
+  return '';
 }
 // ===== WEAPONS =====
 // Every weapon points up (+Y) with its cutting edge towards -Z.
@@ -913,10 +1015,12 @@ function curlFingers(hand, curls, dt, real) {
 }
 // A hand for other people: either open or closed, but quick to draw
 function makeSimpleHand(side, skin, glove) {
-  const hand = new THREE.Group();
-  for (const [name, c] of [['open', 0.22], ['fist', 0.92]]) {
-    const model = makeHand(side, skin, glove);
-    curlFingers(model, [c, c, c, c, c], 10);
+  const hand = new THREE.Group(), s = sign[side], colour = glove || skin;
+  for (const name of ['open', 'fist']) {
+    const model = new THREE.Group(), palm = part(new THREE.SphereGeometry(1, 14, 10), colour, model), thumb = part(capsule(0.0125, 0.024), colour, model);
+    if (name === 'open') { palm.scale.set(0.034, 0.021, 0.05); palm.position.set(0, -0.006, -0.03); thumb.position.set(-s * 0.034, -0.006, -0.026); thumb.rotation.set(Math.PI / 2, 0, -s * 0.6); }
+    else { palm.scale.set(0.038, 0.036, 0.038); palm.position.set(0, -0.022, -0.03); thumb.position.set(-s * 0.02, -0.03, -0.062); thumb.rotation.set(0, 0, Math.PI / 2 + s * 0.3); }
+    const wrist = part(new THREE.SphereGeometry(0.03, 12, 8), colour, model); wrist.position.set(0, -0.004, 0.012);
     hand.userData[name] = bake(model);
     hand.add(hand.userData[name]);
   }
@@ -970,7 +1074,8 @@ function sculpt(sections, { n = 24, rows = 0, front = 0, square = 1, move, tint,
 const bump = (x, y, cx, cy, sx, sy) => Math.exp(-(((x - cx) / sx) ** 2) - ((y - cy) / sy) ** 2);
 const ease = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // How wide and deep a head is at each height
-const HEAD = [[-0.119, 0.01, 0.012, -0.05], [-0.113, 0.027, 0.028, -0.047], [-0.1, 0.04, 0.045, -0.038], [-0.08, 0.052, 0.064, -0.024], [-0.055, 0.0605, 0.077, -0.013], [-0.025, 0.0665, 0.086, -0.005], [0.005, 0.071, 0.0915, 0.001], [0.035, 0.0745, 0.0955, 0.004], [0.065, 0.0735, 0.0945, 0.007], [0.09, 0.063, 0.0815, 0.01], [0.108, 0.043, 0.056, 0.012], [0.119, 0.019, 0.025, 0.013], [0.1225, 0.002, 0.003, 0.013]];
+// Smooth and round, like an egg
+const HEAD = Array.from({ length: 15 }, (_, i) => { const a = -Math.cos(i / 14 * Math.PI), r = Math.max(0.02, 1 - Math.abs(a) ** 2.5) ** 0.42; return [0.002 + 0.1195 * a, 0.077 * r * (1 - 0.05 * a), 0.0895 * r * (1 - 0.03 * a), 0.003]; });
 function headSize(y) {
   let i = 0;
   while (i < HEAD.length - 2 && HEAD[i + 1][0] < y) i++;
@@ -989,77 +1094,29 @@ function browParts(s, lady, material, g, x0 = 0, y0 = 0, z0 = 0, thick = 1) {
   }
   return g;
 }
-const lipTone = (look) => new THREE.Color(look.skin).multiplyScalar(look.female ? 0.9 : 0.74).lerp(new THREE.Color(look.female ? 0xc23a4a : 0xa04a40), look.female ? 0.55 : 0.3);
-// A small friendly mouth: a line that curls up at the ends, with lips above and below it
-function lipParts(look, g) {
-  const lady = look.female, tone = paint(lipTone(look)), line = paint(lipTone(look).multiplyScalar(0.5)), wide = (lady ? 0.0185 : 0.0215) * (look.mouthWide ?? 1), full = (lady ? 1.25 : 0.7) * (look.lips ? 1.3 : 1), smile = look.smile ?? 0.0022;
-  const faceAt = (x, y) => { const [rx, rz, cz] = headSize(y); return cz - rz * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2)) - 0.0032 * bump(x, y, 0, -0.0672, 0.021, 0.011); };
-  const strip = (from, to, out, mat) => { // a soft pad between two curves
-    const P = [], N = [], I = [], n = 12, rows = 4;
-    for (let i = 0; i <= n; i++) for (let k = 0; k <= rows; k++) {
-      const u = i / n * 2 - 1, v = k / rows, x = u * wide, y = from(u) + (to(u) - from(u)) * v, up = Math.sin(v * Math.PI) * Math.sqrt(Math.max(0, 1 - u * u));
-      P.push(x, y, faceAt(x, y) - 0.0004 - out * up); const m = V(x * 14, (v - 0.5) * 0.7 * Math.sign(to(u) - from(u) || 1), -1).normalize(); N.push(m.x, m.y, m.z);
-      if (i < n && k < rows) { const a = i * (rows + 1) + k, b = a + rows + 1; I.push(...(to(0) > from(0) ? [a, a + 1, b, a + 1, b + 1, b] : [a, b, a + 1, a + 1, b, b + 1])); }
-    }
-    const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); s.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3)); s.setIndex(I);
-    part(s, mat, g);
-  };
-  const middle = (u) => -0.0672 + smile * (u * u * 1.6 - 0.3), round = (u) => Math.sqrt(Math.max(0, 1 - u * u));
-  strip(middle, (u) => middle(u) + full * 0.0042 * round(u) * (1 - 0.28 * Math.exp(-((u / 0.16) ** 2))), 0.0016 * full, tone);
-  strip(middle, (u) => middle(u) - full * 0.0056 * round(u), 0.0024 * full, tone);
-  strip((u) => middle(u) - 0.00075 * (0.4 + 0.6 * round(u)), (u) => middle(u) + 0.00075 * (0.4 + 0.6 * round(u)), 0.0004 + 0.0012 * full, line);
-  return g;
-}
 function makeHead(look, m, moving = false) {
   const skull = new THREE.Group();
   const add = (geometry, material, x = 0, y = 0, z = 0) => { const p = part(geometry, material, skull); p.position.set(x, y, z); return p; };
   const lady = look.female ? 1 : 0, nose = (look.nose ?? 1) * (lady ? 0.5 : 0.68), jaw = (look.jaw ?? 1) * (lady ? 0.15 : 0.7);
-  const lipColor = lipTone(look), red = new THREE.Color(0xc2553f), dark = new THREE.Color(look.skin).multiplyScalar(0.5), hairColor = new THREE.Color(look.hair), paintColor = new THREE.Color(look.warpaint ?? 0), makeup = new THREE.Color(look.makeup ?? 0);
-  const face = sculpt(FACE_ROWS.map((y) => [y, ...headSize(y)]), {
-    n: detail ? 44 : 30, front: 0.42, color: look.skin,
-    move(p) {
-      const { x, y } = p, ax = Math.abs(x);
-      if (y < -0.076) p.y = -0.076 + (y + 0.076) * (lady ? 0.72 : 0.82); // a neat, short chin
-      p.x *= 1 - (lady ? 0.11 : 0.05) * ease(-0.03, -0.095, y);
-      if (y < -0.03 && y > -0.105) p.x += Math.sign(x) * 0.006 * jaw * bump(ax, y, 0.056, -0.066, 0.016, 0.024);
-      if (p.z > -0.005) { p.z += 0.004 * bump(x, y, 0, 0.02, 0.05, 0.05); return; }
-      // Nose: a bridge that gets taller towards the tip, then tucks under
-      const t = (0.018 - y) / 0.057;
-      if (t > 0 && t < 1.2) {
-        const tall = t < 0.9 ? 0.004 + 0.0205 * t ** 1.35 : Math.max(0, 0.0218 * (1 - ((t - 0.9) / 0.3) ** 1.5));
-        p.z -= tall * nose * Math.exp(-((x / ((0.0085 + 0.0065 * Math.min(1, t)) * (look.noseWide ?? 1))) ** 2)) * ease(-0.1, 0.75, t);
-      }
-      let push = 0.004 * nose * bump(ax, y, 0.012 * (look.noseWide ?? 1), -0.0385, 0.007 * (look.noseWide ?? 1), 0.0065); // sides of the nose
-      push -= 0.0085 * bump(ax, y, 0.0335, 0.004, 0.021, 0.0185); // eye sockets
-      push += (lady ? 0.0008 : 0.0025) * bump(ax, y, 0.027, 0.031, 0.021, 0.008); // brow
-      push += 0.0055 * (look.cheeks ?? 1) * bump(ax, y, 0.041, -0.03, 0.024, 0.022); // round cheeks
-      push += 0.0032 * bump(x, y, 0, -0.0672, 0.021, 0.011); // where the lips sit
-      push -= 0.0018 * bump(x, y, 0, -0.083, 0.018, 0.006);
-      push += 0.0065 * (0.6 + jaw * 0.4) * bump(x, y, 0, -0.1, 0.0155, 0.011); // chin
-            p.z -= push;
-    },
+  const red = new THREE.Color(0xd8604a), dark = new THREE.Color(look.skin).multiplyScalar(0.55), hairColor = new THREE.Color(look.hair), paintColor = new THREE.Color(look.warpaint ?? 0), makeup = new THREE.Color(look.makeup ?? 0);
+  // A plain smooth head. All the character is in the eyes
+  const face = sculpt(Array.from({ length: detail ? 30 : 22 }, (_, i, u = i / (detail ? 29 : 21)) => { const y = 0.002 - 0.1195 * Math.cos(u * Math.PI); return [y, ...headSize(y)]; }), {
+    n: detail ? 34 : 24, front: 0.3, color: look.skin,
     tint(p, c) {
       const { x, y } = p, ax = Math.abs(x);
+      c.lerp(dark, 0.3 * ease(-0.05, -0.118, y)); // shade under the chin
       if (p.z > -0.01) return;
-      c.lerp(red, 0.2 * bump(ax, y, 0.043, -0.03, 0.021, 0.017) + 0.09 * bump(x, y, 0, -0.037, 0.013, 0.01));
-      if (look.stubble) c.lerp(hairColor, 0.17 * ease(-0.05, -0.078, y) * (1 - bump(x, y, 0, -0.067, 0.024, 0.011)));
-      if (look.freckles) c.lerp(dark, 0.26 * bump(ax, y, 0.03, -0.026, 0.024, 0.014) * (Math.sin(x * 900 + y * 310) * Math.sin(y * 1100 - x * 270) > 0.15 ? 1 : 0));
-      if (look.makeup) c.lerp(makeup, 0.5 * bump(ax, y, 0.0345, 0.017, 0.018, 0.008));
-      if (look.age) c.lerp(dark, 0.4 * look.age * (0.38 * bump(ax, y, 0.031 + (-0.05 - y) * 0.25, -0.05, 0.004, 0.018) + 0.3 * bump(ax, y, 0.034, -0.014, 0.017, 0.0045) + 0.24 * bump(0, y, 0, 0.055, 1, 0.003) + 0.2 * bump(0, y, 0, 0.068, 1, 0.003)));
-      const paintHere = [bump(ax, y, 0.032, 0.002, 0.026, 0.0085) > 0.35, ax > 0.026 && ax < 0.07 && (Math.abs(y + 0.022) < 0.0045 || Math.abs(y + 0.038) < 0.0045), ax < 0.009 && (y < -0.066 || y > 0.03), x > 0][look.paintKind ?? 0];
-      if (look.warpaint && paintHere) c.lerp(paintColor, look.paintKind === 3 ? 0.6 : 0.85);
+      c.lerp(red, 0.16 * bump(ax, y, 0.047, -0.03, 0.017, 0.014));
+      if (look.stubble) c.lerp(hairColor, 0.2 * ease(-0.035, -0.06, y));
+      if (look.freckles) c.lerp(dark, 0.3 * bump(ax, y, 0.042, -0.026, 0.02, 0.012) * (Math.sin(x * 900 + y * 310) * Math.sin(y * 1100 - x * 270) > 0.15 ? 1 : 0));
+      if (look.makeup) c.lerp(makeup, 0.5 * bump(ax, y, 0.0315, 0.026, 0.02, 0.01));
+      if (look.age) c.lerp(dark, 0.35 * look.age * (bump(0, y, 0, 0.055, 1, 0.003) + bump(0, y, 0, 0.068, 1, 0.003)));
+      const paintHere = [bump(ax, y, 0.032, 0.006, 0.034, 0.012) > 0.35, ax > 0.034 && ax < 0.072 && (Math.abs(y + 0.03) < 0.006 || Math.abs(y + 0.05) < 0.006), ax < 0.01 && (y < -0.05 || y > 0.03), x > 0][look.paintKind ?? 0];
+      if (look.warpaint && paintHere) c.lerp(paintColor, look.paintKind === 3 ? 0.7 : 0.85);
     },
   });
-  // Shade the face as one smooth shape, so the light does not make blotches on it
-  { const P = face.attributes.position.array, N = face.attributes.normal.array, v = V(); for (let i = 0; i < P.length; i += 3) { v.set(P[i] / 0.0745, (P[i + 1] - 0.005) / 0.125, (P[i + 2] - 0.004) / 0.0955); v.set(v.x / 0.0745, v.y / 0.125, v.z / 0.0955).normalize().multiplyScalar(0.72); v.x += N[i] * 0.28; v.y += N[i + 1] * 0.28; v.z += N[i + 2] * 0.28; v.normalize(); N[i] = v.x; N[i + 1] = v.y; N[i + 2] = v.z; } }
   add(face, m.skin);
-  if (!moving) lipParts(look, skull);
-  // Ears
-  for (const s of [-1, 1]) {
-    const ear = add(sculpt([[-0.029, 0.003, 0.004, -0.006], [-0.023, 0.0055, 0.008, -0.004], [-0.008, 0.006, 0.0125, 0], [0.01, 0.0065, 0.017, 0.003], [0.022, 0.006, 0.0145, 0.004], [0.03, 0.003, 0.006, 0.004]], { n: 14, color: look.skin, tint: (p, c) => c.lerp(dark, 0.55 * bump(p.z, p.y, 0.001, 0.004, 0.007, 0.012)) }), m.skin, s * 0.0725, -0.012, 0.008);
-    ear.rotation.y = s * 0.35; ear.rotation.z = -s * 0.12;
-    if (!moving) browParts(s, lady, m.hair, skull, 0, 0, 0, look.brow ?? 1);
-  }
+  if (!moving) for (const s of [-1, 1]) browParts(s, lady, m.hair, skull, 0, 0, 0, look.brow ?? 1);
   // Hair follows the shape of the head, starting at the hairline
   const shell = (bottom, top, thick, n, rows, wave) => {
     const g = sculpt(Array.from({ length: rows }, (_, i) => [i / (rows - 1), 1, 1]), { n, color: look.hair,
@@ -1129,9 +1186,9 @@ function makeHead(look, m, moving = false) {
   if (look.tash) for (const s of [-1, 1]) { const t = add(loft([[0, 0.0075, 0.006], [0.014, 0.0075, 0.006], [0.028, 0.0045, 0.004], [0.036, 0.001, 0.001]], 8), m.hair, s * 0.002, -0.0545, -0.1); t.rotation.set(0, 0, -s * 1.75); t.rotation.y = s * 0.35; }
   // The little things that make a face someone's own
   if (look.scar) { const s = look.scar, pink = paint(new THREE.Color(look.skin).lerp(new THREE.Color(0xc4574a), 0.55)); for (const [x, y, z, h] of [[0.046, 0.038, -0.0865, 0.011], [0.043, -0.03, -0.0875, 0.016]]) { const line = add(capsule(0.0019, h), pink, s * x, y, z); line.rotation.set(0, 0, s * 0.28); } }
-  if (look.patch) { const s = look.patch, black = paint(0x1d1a1a); const cup = add(ball(0.0225), black, s * 0.0335, 0.005, -0.077); cup.scale.set(1.05, 1, 0.62); const strap = add(loft([[-0.003, 0.076, 0.096, 0.004], [-0.002, 0.0785, 0.0985, 0.004], [0.002, 0.0785, 0.0985, 0.004], [0.003, 0.076, 0.096, 0.004]], 22), black, 0, 0.024, 0); strap.rotation.z = s * -0.42; strap.scale.setScalar(1.035); }
-  if (look.glasses) { for (const s of [-1, 1]) { const rim = add(new THREE.TorusGeometry(0.0205, 0.0021, 6, 18), m.gold, s * 0.0345, 0.003, -0.0985); rim.rotation.y = -s * 0.22; const arm = add(new THREE.BoxGeometry(0.0028, 0.0028, 0.085), m.gold, s * 0.0665, 0.008, -0.05); arm.rotation.y = s * 0.2; } add(new THREE.BoxGeometry(0.02, 0.0026, 0.0026), m.gold, 0, 0.007, -0.1055); }
-  if (look.earrings) for (const s of [-1, 1]) add(new THREE.TorusGeometry(0.0085, 0.0021, 6, 12), m.gold, s * 0.0785, -0.0495, 0.006).rotation.y = Math.PI / 2;
+  if (look.patch) { const s = look.patch, black = paint(0x1d1a1a); const cup = add(ball(0.0265), black, s * 0.0325, 0.008, -0.0745); cup.scale.set(1.05, 1, 0.62); const strap = add(loft([[-0.003, 0.076, 0.096, 0.004], [-0.002, 0.0785, 0.0985, 0.004], [0.002, 0.0785, 0.0985, 0.004], [0.003, 0.076, 0.096, 0.004]], 22), black, 0, 0.024, 0); strap.rotation.z = s * -0.42; strap.scale.setScalar(1.035); }
+  if (look.glasses) { for (const s of [-1, 1]) { const rim = add(new THREE.TorusGeometry(0.0245, 0.0021, 6, 18), m.gold, s * 0.0325, 0.008, -0.0955); rim.rotation.y = -s * 0.22; const arm = add(new THREE.BoxGeometry(0.0028, 0.0028, 0.085), m.gold, s * 0.0665, 0.008, -0.05); arm.rotation.y = s * 0.2; } add(new THREE.BoxGeometry(0.02, 0.0026, 0.0026), m.gold, 0, 0.007, -0.1055); }
+  if (false) for (const s of [-1, 1]) add(new THREE.TorusGeometry(0.0085, 0.0021, 6, 12), m.gold, s * 0.0785, -0.0495, 0.006).rotation.y = Math.PI / 2;
   if (look.hat === 'band') { const bandPaint = look.bandColour !== undefined ? paint(look.bandColour) : m.red; add(loft([[0.036, 0.08, 0.1, 0.004], [0.038, 0.094, 0.1155, 0.005], [0.058, 0.0925, 0.114, 0.006], [0.06, 0.08, 0.1, 0.006]], 30), bandPaint); for (const s of [-1, 1]) { const end = add(new THREE.BoxGeometry(0.022, 0.085, 0.005), bandPaint, 0.012 * s, -0.005, 0.124); end.rotation.set(-0.25, 0, s * 0.3); } }
   if (look.hat === 'crown') {
     add(loft([[0.05, 0.085, 0.105, 0.005], [0.052, 0.097, 0.118, 0.005], [0.084, 0.1, 0.121, 0.006], [0.086, 0.09, 0.111, 0.006]], 30), m.gold);
@@ -1176,22 +1233,20 @@ function makeHead(look, m, moving = false) {
     for (let i = 0; i < 8; i++) { const u = i / 7, knot = add(ball(0.0165 - u * 0.004), m.hair, s * (0.071 + 0.012 * Math.sin(u * 3)) + (i % 2 ? 0.003 : -0.003), -0.03 - i * 0.0195, 0.012 - u * 0.075); knot.scale.y = 1.05; }
     add(new THREE.TorusGeometry(0.0095, 0.0045, 6, 12), m.gold, s * 0.074, -0.181, -0.062).rotation.x = Math.PI / 2;
   }
-  if (look.mask) add(sculpt([[-0.122, 0.018, 0.02, -0.048], [-0.112, 0.034, 0.036, -0.045], [-0.08, 0.057, 0.071, -0.024], [-0.05, 0.066, 0.086, -0.013], [-0.032, 0.07, 0.093, -0.008], [-0.024, 0.0695, 0.09, -0.006]], { n: 30, rows: 12, front: 0.35, color: look.mask, move: (p, t) => { if (p.z < 0) p.z -= 0.019 * bump(p.x, p.y, 0, -0.034, 0.014, 0.02) + 0.01 * bump(p.x, p.y, 0, -0.1, 0.022, 0.016) + 0.005 * bump(p.x, p.y, 0, -0.068, 0.022, 0.014) + 0.0015 * Math.sin(p.y * 260 + p.x * 40); }, tint: (p, c) => c.multiplyScalar(0.92 + 0.1 * Math.sin(p.y * 260 + p.x * 40)) }), m.shirt);
+  if (look.mask) add(sculpt([[-0.122, 0.016, 0.018, 0.002], [-0.112, 0.042, 0.047, 0.002], [-0.08, 0.066, 0.076, 0.002], [-0.05, 0.076, 0.0885, 0.002], [-0.034, 0.08, 0.093, 0.002], [-0.026, 0.0795, 0.091, 0.002]], { n: 30, rows: 12, front: 0.35, color: look.mask, move: (p, t) => { if (p.z < 0) p.z -= 0.0015 * Math.sin(p.y * 260 + p.x * 40); }, tint: (p, c) => c.multiplyScalar(0.92 + 0.1 * Math.sin(p.y * 260 + p.x * 40)) }), m.shirt);
   return skull;
 }
 // Eyes with coloured irises, and eyelids that really close
 function makeEyes(look, m, head) {
-  const eyes = [], iris = new THREE.Color(look.eyes ?? 0x5b7a52), white = new THREE.Color(0xf6f3ee), black = new THREE.Color(0x0e0b0a), lidColor = new THREE.Color(look.skin).multiplyScalar(0.9), R = 0.0192;
-  const rings = [0, 0.2, 0.35, 0.39, 0.57, 0.72, 0.76, 1.05, 1.5, 2.2, 3.05];
-  for (const s of [-1, 1]) {
+  const eyes = [], iris = new THREE.Color(look.eyes ?? 0x5b7a52).multiplyScalar(0.8), white = new THREE.Color(0xfbfaf6), black = new THREE.Color(0x121011), lidColor = new THREE.Color(look.skin).multiplyScalar(0.9), R = 0.0235;
+  const rings = [0, 0.3, 0.42, 0.45, 0.55, 0.58, 0.95, 1.4, 1.9, 2.5, 3.05];
+  for (const s of [-1, 1]) { // big googly eyes that wobble about
     const g = new THREE.Group(), eye = new THREE.Group();
-    const globe = part(sculpt(rings.map((a) => [-Math.cos(a) * R, Math.max(0.0002, Math.sin(a) * R)]), { n: detail ? 18 : 12, tint: (p, c, t, v) => { const i = Math.round(v * (rings.length - 1)); c.copy(i < 3 ? black : i < 6 ? iris : white); if (i === 5) c.multiplyScalar(0.55); if (i === 4) c.multiplyScalar(1.15); } }), m.skin, g);
+    const globe = part(sculpt(rings.map((a) => [-Math.cos(a) * R, Math.max(0.0002, Math.sin(a) * R)]), { n: detail ? 22 : 16, tint: (p, c, t, v) => { const i = Math.round(v * (rings.length - 1)); c.copy(i < 3 ? black : i < 5 ? iris : white); } }), m.skin, g);
     globe.rotation.x = Math.PI / 2; // front of the eye points forwards
-    const shine = part(new THREE.SphereGeometry(0.0036, 8, 6), paint(0xffffff), g); shine.position.set(0.0052, 0.0066, -R + 0.0024);
-    const lower = part(sculpt([0, 0.4, 0.7, 0.88, 0.92].map((a) => [Math.cos(a) * R * 1.07, Math.max(0.0002, Math.sin(a) * R * 1.07)]).reverse(), { n: detail ? 18 : 10, tint: (p, c) => c.copy(lidColor) }), m.skin, g);
-    lower.rotation.x = Math.PI + 0.12;
+    const shine = part(new THREE.SphereGeometry(0.003, 8, 6), paint(0xffffff), g); shine.position.set(0.0045, 0.0055, -R + 0.0024);
     const ball = bake(g);
-    ball.position.set(s * 0.0335, 0.004, -0.0642);
+    ball.position.set(s * 0.0318, 0.008, -0.0665);
     head.add(ball);
     const lid = new THREE.Mesh(sculpt([0, 0.5, 0.95, 1.28, 1.36].map((a) => [Math.cos(a) * R * 1.1, Math.max(0.0002, Math.sin(a) * R * 1.1)]).reverse(), { n: 18, tint: (p, c, t, v) => { c.copy(lidColor); if (v < 0.2) c.multiplyScalar(look.female ? 0.22 : 0.4); } }), m.skin);
     lid.position.copy(ball.position);
@@ -1199,7 +1254,7 @@ function makeEyes(look, m, head) {
     Object.assign(eye, { lid, ball });
     for (const [name, shape] of [['cross', CROSS], ['swirl', SWIRL]]) {
       const holder = new THREE.Group(), model = eye[name] = new THREE.Mesh(shape, m.skin);
-      holder.position.set(s * 0.0335, 0.004, -0.0715); holder.rotation.y = -s * 0.3; holder.rotation.x = 0.06;
+      holder.position.set(s * 0.0325, 0.006, -0.0705); holder.rotation.y = -s * 0.3; holder.rotation.x = 0.06;
       model.scale.setScalar(0.0001);
       holder.add(model); head.add(holder);
     }
@@ -1220,7 +1275,7 @@ function setEyes(c, mode, time = 0) {
     const open = mode === 'open' || mode === 'shut';
     e.ball.scale.setScalar(open ? 1 : 0.0001); e.lid.scale.setScalar(open ? 1 : 0.0001);
     e.cross.scale.setScalar(mode === 'x' ? 1 : 0.0001); e.swirl.scale.setScalar(mode === 'swirl' ? 1 : 0.0001);
-    if (open) e.lid.rotation.x = mode === 'shut' ? -0.82 : -0.04;
+    if (open) e.lid.rotation.x = mode === 'shut' ? -0.82 : 0.95; // tucked away inside the head when open
     if (mode === 'swirl') e.swirl.rotation.z = time * (i ? 5 : -5);
   });
 }
@@ -1230,24 +1285,18 @@ const blinkEyes = (c, closed) => setEyes(c, closed ? 'shut' : 'open');
 const FLIP = new THREE.Quaternion(0, 0, 1, 0); // limbs point down
 const buildSpot = (name, side) => ({ shoulder: [0.172, 0.44], hip: [0.085, -0.02] }[name].map((v, i) => i ? v : v * sign[side]));
 function makeTorso(look, m, c) {
+  if (look.beast) return beastTorso(look, m);
   const g = new THREE.Group(), lady = look.female, big = look.big ?? 1, cloth = look.bare ? look.skin : look.shirt;
   const W = (y) => big * (lady ? (y < 0.03 ? 1.02 : y < 0.2 ? 0.88 : 0.87) : 1) * (1 + bellyAt(look.belly, y) * 0.17);
   const w = (rows) => rows.map(([y, x, z, o]) => [y, x * W(y), z * (1 + (big - 1) * 0.9) * (lady ? 0.93 : 1) * (1 + bellyAt(look.belly, y) * 0.3), (o ?? 0) - bellyAt(look.belly, y) * 0.016]);
   const shadeColor = new THREE.Color(cloth).multiplyScalar(0.6);
-  const TORSO = [[-0.12, 0.05, 0.05], [-0.1, 0.115, 0.09], [-0.06, 0.153, 0.113], [-0.01, 0.16, 0.118], [0.04, 0.15, 0.109], [0.1, 0.139, 0.099], [0.16, 0.139, 0.1], [0.23, 0.15, 0.109, -0.004], [0.3, 0.165, 0.118, -0.007], [0.36, 0.173, 0.115, -0.005], [0.41, 0.172, 0.102, 0.002], [0.44, 0.158, 0.088, 0.008], [0.463, 0.127, 0.076, 0.012], [0.485, 0.089, 0.066, 0.012], [0.508, 0.064, 0.058, 0.009], [0.525, 0.052, 0.052, 0.007]];
-  part(sculpt(w(TORSO), { n: detail ? 34 : 20, rows: detail ? 30 : 17, square: 0.88, color: cloth,
-    move(p, t) {
-      if (look.plate && p.y > 0.09) { p.x *= 0.92; p.z *= 0.9; }
-      const { y } = p, ax = Math.abs(p.x), chest = lady ? 0.021 : look.bare ? 0.015 : 0.01;
-      if (p.z < 0) {
-        p.z -= chest * bump(ax, y, 0.067, lady ? 0.325 : 0.352, 0.046, lady ? 0.044 : 0.04);
-        if (look.bare) { p.z += 0.006 * bump(ax, y, 0, 0.3, 0.008, 0.09) + 0.004 * bump(ax, y, 0.07, 0.3, 0.05, 0.008); for (const q of [0.24, 0.19, 0.14]) p.z -= 0.005 * bump(ax, y, 0.028, q, 0.02, 0.017); }
-      } else p.z += 0.008 * bump(ax, y, 0.075, 0.36, 0.04, 0.06) - 0.006 * bump(ax, y, 0, 0.28, 0.014, 0.16);
-      if (!look.bare) { const f = 0.0028 * Math.sin(t * 5 + y * 55) * bump(0, y, 0, 0.17, 1, 0.09); p.x += f * Math.sin(t); p.z += f * Math.cos(t); }
-    },
-    tint(p, col, t) {
+  // One smooth rounded shape, like a skittle
+  const TORSO = [[-0.12, 0.045, 0.045], [-0.105, 0.09, 0.08], [-0.07, 0.132, 0.112], [-0.01, 0.15, 0.124], [0.08, 0.153, 0.126], [0.18, 0.152, 0.124], [0.28, 0.15, 0.119], [0.36, 0.145, 0.11], [0.41, 0.145, 0.1], [0.45, 0.126, 0.087], [0.485, 0.086, 0.071], [0.51, 0.063, 0.06], [0.525, 0.054, 0.054]];
+  part(sculpt(w(TORSO), { n: detail ? 30 : 20, rows: detail ? 24 : 15, color: cloth,
+    move(p) { if (look.plate && p.y > 0.09) { p.x *= 0.92; p.z *= 0.9; } },
+    tint(p, col) {
       const ax = Math.abs(p.x);
-      col.lerp(shadeColor, 0.4 * bump(ax, p.y, 0.16 * big, 0.35, 0.03, 0.07) + 0.3 * bump(0, p.y, 0, 0.115, 1, 0.03) + (look.bare ? 0.35 * bump(ax, p.y, 0.066, 0.308, 0.05, 0.007) + 0.3 * bump(ax, p.y, 0, 0.3, 0.007, 0.08) : 0.1 * (0.5 + 0.5 * Math.sin(t * 5 + p.y * 55))));
+      col.lerp(shadeColor, 0.5 * ease(0.02, -0.09, p.y) + 0.42 * bump(ax, p.y, 0.15 * big, 0.33, 0.035, 0.09) + 0.4 * ease(0.47, 0.52, p.y)); // darker where things meet
       if (look.warpaint && look.bare && p.z < 0 && Math.abs(p.y - 0.36 + ax * 0.8) < 0.014) col.set(look.warpaint);
     } }), m.shirt, g);
   // Belt and buckle (not with a T-shirt)
@@ -1258,7 +1307,7 @@ function makeTorso(look, m, c) {
   if (look.hood) part(sculpt([[0.405, 0.185, 0.118, 0.004], [0.41, 0.196, 0.128, 0.004], [0.45, 0.168, 0.12, 0.008], [0.485, 0.125, 0.105, 0.008], [0.52, 0.1, 0.098, 0.004], [0.55, 0.092, 0.092, 0]], { n: 30, rows: 12, color: look.hood, move: (p, t) => { const f = 0.004 * Math.sin(t * 7 + p.y * 40); p.x += f * Math.sin(t); p.z += f * Math.cos(t); }, tint: (p, col, t) => col.multiplyScalar(0.9 + 0.1 * Math.sin(t * 7 + p.y * 40)) }), m.shirt, g);
   if (look.tee) part(sculpt([[0.462, 0.13, 0.081, 0.012], [0.47, 0.123, 0.083, 0.012], [0.487, 0.1, 0.078, 0.012], [0.505, 0.081, 0.072, 0.01], [0.514, 0.074, 0.069, 0.009], [0.509, 0.058, 0.056, 0.009]], { n: 28, color: look.trim }), m.trim, g); // round neck
   else if (!look.bare && !look.plate) {
-    part(sculpt([[0.464, 0.13, 0.081, 0.012], [0.472, 0.122, 0.082, 0.012], [0.487, 0.094, 0.073, 0.012], [0.508, 0.071, 0.065, 0.009], [0.527, 0.063, 0.062, 0.007], [0.524, 0.054, 0.053, 0.007]], { n: 24, color: look.trim ?? 0xe3d3b0 }), m.trim, g);
+    part(sculpt([[0.464, 0.108, 0.078, 0.004], [0.472, 0.106, 0.08, 0.004], [0.487, 0.09, 0.074, 0.004], [0.508, 0.071, 0.067, 0.004], [0.527, 0.063, 0.062, 0.007], [0.524, 0.054, 0.053, 0.007]], { n: 24, color: look.trim ?? 0xe3d3b0 }), m.trim, g);
     // Stitches down the front, a pouch, and a leather strap
     for (let i = 0; i < 5; i++) part(ball(0.0055), m.gold, g).position.set(0, 0.13 + i * 0.065, -[0.1, 0.106, 0.122, 0.13, 0.112][i] * (lady ? 0.97 : 1) * (1 + bellyAt(look.belly, 0.13 + i * 0.065) * 0.3) - (big - 1) * 0.1 - bellyAt(look.belly, 0.13 + i * 0.065) * 0.018);
   }
@@ -1286,6 +1335,7 @@ function makeTorso(look, m, c) {
 
 // Cloth and skin that bends: arms, legs, skirts and capes
 function softParts(look, c) {
+  if (look.beast) return beastLegs(look, c);
   const list = [], big = look.big ?? 1, lady = look.female, limb = (lady ? 0.88 : 1) * (0.55 + big * 0.45);
   const n = detail ? 20 : 12, skin = new THREE.Color(look.skin), shirt = new THREE.Color(look.shirt), trim = new THREE.Color(look.trim ?? 0xe3d3b0), trousers = new THREE.Color(look.trousers), shoes = new THREE.Color(look.shoes);
   const sleeve = look.bare ? -1 : look.sleeves ?? 0.4; // how far down the arm the sleeve goes, in metres
@@ -1293,21 +1343,17 @@ function softParts(look, c) {
     const s = sign[side], arm = c.arms[side], leg = c.legs[side];
     const [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
     const down = (rows, x, y) => rows.map(([d, rx, rz, cz = 0, cx = 0]) => [y - d, rx * limb, rz * limb, cz, x + s * cx]).reverse();
-    const armRows = down([[-0.022, 0.003, 0.004, 0.004, -0.05], [-0.016, 0.03, 0.03, 0.004, -0.04], [0.002, 0.047, 0.046, 0.002, -0.022], [0.03, 0.053, 0.053, 0, -0.006], [0.065, 0.052, 0.054, 0, 0.001], [0.11, 0.048, 0.051, 0, 0.001], [0.16, 0.045, 0.049, -0.002], [0.22, 0.041, 0.043], [0.28, 0.038, 0.04, 0.003], [0.33, 0.044, 0.045], [0.38, 0.045, 0.044], [0.44, 0.039, 0.037], [0.5, 0.032, 0.028], [0.535, 0.029, 0.024], [0.555, 0.02, 0.016], [0.56, 0.006, 0.005]], sx, sy);
-    const armGeometry = sculpt(armRows, { n, rows: detail ? 32 : 18,
-      move(p, t) {
-        const d = sy - p.y, wear = d < sleeve ? 0.0055 + 0.0022 * Math.sin(p.y * 95 + t * 3) * bump(0, d, 0, 0.29, 1, 0.09) : 0;
-        p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear;
-        if (d > sleeve) { p.z -= (p.z < 0 ? 0.006 : 0.004) * bump(0, d, 0, p.z < 0 ? 0.16 : 0.12, 1, 0.05); }
-      },
-      tint: (p, col) => { const d = sy - p.y; col.copy(d < sleeve - 0.02 ? shirt : d < sleeve ? trim : skin); if (d > sleeve && d > 0.27 && d < 0.3 && p.z > 0) col.multiplyScalar(0.88); if (look.warpaint && look.bare && Math.abs(d - 0.12) < 0.012) col.set(look.warpaint); } });
+    const armRows = down([[-0.034, 0.003, 0.003, 0, -0.055], [-0.026, 0.03, 0.03, 0, -0.048], [0.005, 0.046, 0.046, 0, -0.022], [0.05, 0.0455, 0.0455], [0.16, 0.042, 0.042], [0.3, 0.039, 0.039], [0.44, 0.036, 0.036], [0.53, 0.034, 0.034], [0.555, 0.02, 0.02], [0.56, 0.005, 0.005]], sx, sy);
+    const armGeometry = sculpt(armRows, { n: n - 2, rows: detail ? 24 : 15,
+      move(p, t) { const d = sy - p.y, wear = d < sleeve ? 0.0055 * ease(sleeve + 0.01, sleeve - 0.01, d) + 0.004 * bump(0, d, 0, sleeve - 0.015, 1, 0.02) : 0; p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear; },
+      tint: (p, col) => { const d = sy - p.y; col.copy(d < sleeve - 0.02 ? shirt : d < sleeve ? trim : skin).multiplyScalar(1 - 0.3 * ease(0.01, -0.03, (p.x - sx) * s) * ease(0.02, 0.1, d) * ease(0.36, 0.16, d) - 0.16 * bump(0, d, 0, sleeve + 0.012, 1, 0.014)); if (look.warpaint && look.bare && Math.abs(d - 0.12) < 0.012) col.set(look.warpaint); } });
     list.push({ limb: { kind: s < 0 ? 1 : 2, top: sy, x: sx }, geometry: armGeometry, weigh: (p) => { const d = sy - p.y, top = 1 - ease(-0.03, 0.055, d), low = ease(0.235, 0.325, d); return [[c.torso, top], [arm.upper, (1 - top) * (1 - low)], [arm.lower, low]]; } });
 
     const boots = look.boots ?? 0.62;
-    const legRows = down([[-0.05, 0.03, 0.04, 0, -0.01], [-0.035, 0.068, 0.08, 0, -0.004], [0.01, 0.083, 0.095], [0.07, 0.086, 0.093], [0.15, 0.08, 0.085, -0.004], [0.25, 0.069, 0.073, -0.005], [0.35, 0.058, 0.061, -0.002], [0.43, 0.053, 0.056, -0.003], [0.48, 0.052, 0.055, 0.001], [0.55, 0.054, 0.059, 0.009], [0.63, 0.053, 0.057, 0.008], [0.72, 0.048, 0.05, 0.004], [0.81, 0.044, 0.046, 0.001], [0.87, 0.042, 0.046], [0.885, 0.01, 0.012]], hx, hy);
-    const legGeometry = sculpt(legRows, { n, rows: detail ? 34 : 19,
-      move(p, t) { const d = hy - p.y, boot = d > boots, wear = boot ? 0.009 + 0.005 * bump(0, d, 0, boots, 1, 0.022) : 0.003 + 0.0025 * Math.sin(p.y * 80 + t * 2) * (bump(0, d, 0, 0.46, 1, 0.07) + bump(0, d, 0, 0.03, 1, 0.05)); p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear; },
-      tint: (p, col) => { const d = hy - p.y; col.copy(d > boots - 0.005 ? shoes : trousers); if (d > boots - 0.005 && d < boots + 0.022) col.multiplyScalar(0.7); else col.multiplyScalar(0.94 + 0.08 * Math.sin(p.y * 80)); } });
+    const legRows = down([[-0.05, 0.03, 0.04, 0, -0.01], [-0.03, 0.067, 0.074, 0, -0.004], [0.03, 0.077, 0.082], [0.15, 0.07, 0.074], [0.35, 0.06, 0.063], [0.55, 0.053, 0.056], [0.72, 0.049, 0.052], [0.85, 0.047, 0.051], [0.885, 0.01, 0.012]], hx, hy);
+    const legGeometry = sculpt(legRows, { n, rows: detail ? 26 : 16,
+      move(p, t) { const d = hy - p.y, wear = 0.009 * ease(boots - 0.012, boots + 0.004, d); p.x += Math.sin(t) * wear; p.z += Math.cos(t) * wear; },
+      tint: (p, col) => { const d = hy - p.y; col.copy(d > boots - 0.005 ? shoes : trousers); if (d > boots - 0.005 && d < boots + 0.022) col.multiplyScalar(0.78); col.multiplyScalar(1 - 0.34 * ease(0.02, -0.04, (p.x - hx) * s) * ease(0.5, 0.1, d) - 0.2 * ease(0.1, 0, d)); } });
     list.push({ limb: { kind: s < 0 ? 3 : 4, top: hy, x: hx }, geometry: legGeometry, weigh: (p) => { const d = hy - p.y, top = 1 - ease(-0.03, 0.1, d), low = ease(0.395, 0.505, d); return [[c.torso, top], [leg.upper, (1 - top) * (1 - low)], [leg.lower, low]]; } });
   }
   // Tunic skirt or robe, which swings with the legs
@@ -1315,7 +1361,7 @@ function softParts(look, c) {
   if (skirt) {
     const inside = new THREE.Color(look.shirt), wide = lady ? 0.98 : 1, flare = look.robe ? 0.1 : 0.05;
     const rows = Array.from({ length: look.robe ? 16 : 9 }, (_, i, k = i / (look.robe ? 15 : 8)) => { const y = 0.075 - (skirt + 0.075) * k; const fat = 1 + (look.belly || 0) * 0.27 * ease(1, 0, k); return [y, (0.147 + 0.028 * ease(0, 0.35, k) + flare * k) * big * wide * (1 + (fat - 1) * 0.65), (0.107 + 0.03 * ease(0, 0.35, k) + flare * 1.05 * k) * big * fat, -(fat - 1) * 0.05]; }).reverse();
-    const fold = look.robe ? 0.011 : 0.006;
+    const fold = look.robe ? 0.006 : 0.003;
     list.push({ both: true, geometry: sculpt(rows, { n: detail ? 40 : 22, move: (p, t) => { const k = clamp((0.075 - p.y) / skirt, 0, 1), f = fold * k * Math.sin(t * 9 + 1); p.x += f * Math.sin(t); p.z += f * Math.cos(t); },
       tint: (p, col, t, v) => { col.copy(v < 0.09 ? trim : inside).multiplyScalar(0.88 + 0.14 * Math.sin(t * 9 + 1)); } }),
       weigh: (p) => { const down = ease(0, 0.24, -p.y) * 0.85, r = ease(-0.09, 0.09, p.x), low = look.robe ? ease(0.42, 0.62, -p.y) * 0.8 : 0; return [[c.torso, 1 - down], [c.legs.left.upper, down * (1 - r) * (1 - low)], [c.legs.right.upper, down * r * (1 - low)], [low ? (r < 0.5 ? c.legs.left.lower : c.legs.right.lower) : c.torso, down * low]]; } });
@@ -1347,31 +1393,34 @@ function makeCharacter(plainLook, simple = false) {
   const group = (...list) => { const g = new THREE.Group(); for (const [geo, mat] of list) part(geo, mat, g); return bake(g); };
   const steel = look.steel ?? 0x9aa3ac;
   const m = { skin: paint(look.skin), hair: paint(look.hair), shirt: paint(look.shirt), trousers: paint(look.trousers), shoes: paint(look.shoes), trim: paint(look.trim ?? 0xe3d3b0), leather: paint(0x4a3222), gold: paint(0xd0a344), steel: paint(steel), dark: paint(new THREE.Color(steel).multiplyScalar(0.55)), bone: paint(0xe6dcc4), red: paint(0x8f1518) };
-  const c = { root, tall: look.tall ?? 1, squash: 0, pose: null, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: JOINTS }, () => V()), cut: 0, cuts: [], keep: [99, 99, 99, 99], ripped: false, ripAt: 0, pelvisTurn: Q(), stumps: [], blend: 0, saved: null, torsoTurn: Q(), build: new Map() };
+  const c = { root, masked: !!look.mask, tall: look.tall ?? 1, squash: 0, pose: null, arms: {}, legs: {}, feet: {}, blink: 0, kick: 0, vel: V(), lastHip: null, j: Array.from({ length: JOINTS }, () => V()), cut: 0, cuts: [], keep: [99, 99, 99, 99], ripped: false, ripAt: 0, pelvisTurn: Q(), stumps: [], blend: 0, saved: null, torsoTurn: Q(), build: new Map() };
   const big = look.big ?? 1;
 
   c.torso = add(makeTorso(look, m, c));
   c.build.set(c.torso, [V(), Q()]);
   c.pelvis = add(new THREE.Group());
   c.build.set(c.pelvis, [V(), Q()]); // moves with the body, until it is cut in half
-  c.neck = add(new THREE.Mesh(sculpt([[-0.115, 0.068, 0.062], [-0.08, 0.053, 0.053], [-0.03, 0.047, 0.05], [0.04, 0.046, 0.051], [0.1, 0.048, 0.054]].map(([y, a, b]) => [y, a * (look.female ? 0.86 : big), b * (look.female ? 0.88 : big)]), { n: 22, rows: 9, color: look.skin, move: (p) => { if (p.z < 0) p.z -= 0.005 * bump(p.x, p.y, 0, 0.0, 0.01, 0.014) * (look.female ? 0 : 1); } }), m.skin));
+  c.neck = add(new THREE.Mesh(sculpt([[-0.115, 0.068, 0.062], [-0.08, 0.053, 0.053], [-0.03, 0.047, 0.05], [0.04, 0.046, 0.051], [0.1, 0.048, 0.054]].map(([y, a, b]) => [y, a * (look.beast ? 1.5 * big ** 0.6 : look.female ? 0.86 : big), b * (look.beast ? 1.5 * big ** 0.6 : look.female ? 0.88 : big)]), { n: 22, rows: 9, color: look.skin, move: (p) => { if (p.z < 0) p.z -= 0.005 * bump(p.x, p.y, 0, 0.0, 0.01, 0.014) * (look.female ? 0 : 1); } }), m.skin));
 
-  c.headScale = V(...(look.face ?? [1, 1, 1])).multiplyScalar(HEAD_SIZE * c.tall * (c.tall > 1 ? 0.88 : 1)); // very tall people have a smaller head for their size
+  c.headScale = V(...(look.face ?? [1, 1, 1])).multiplyScalar(HEAD_SIZE * c.tall * (c.tall > 1 && !look.beast ? 0.88 : 1)); // very tall people have a smaller head for their size
   c.head = add(new THREE.Group()); // centred between the ears, face pointing along -Z
-  c.head.add(bake(makeHead(look, m, simple)));
-  if (simple) { // faces that can show pain
-    c.brows = [-1, 1].map((s) => { const b = bake(browParts(s, look.female, m.hair, new THREE.Group(), s * 0.029, 0.033, -0.095, look.brow ?? 1)); b.position.set(s * 0.029, 0.033, -0.095); c.head.add(b); return b; });
-    c.lips = bake(lipParts(look, new THREE.Group())); c.head.add(c.lips);
-    c.teeth = part(new THREE.BoxGeometry(0.026, 0.0075, 0.006), paint(0xf4efe2), c.head);
-    c.teeth.position.set(0, -0.0672, -0.0868); c.teeth.scale.setScalar(0.0001);
+  let loose = null;
+  if (look.beast) { loose = beastHead(look, m, c); c.headTurn = BEAST_LOOKS_UP(); c.tail = add(beastTail(look, m)); }
+  else {
+    c.head.add(bake(makeHead(look, m, simple)));
+    if (simple) { // faces that can show pain
+      c.brows = [-1, 1].map((s) => { const b = bake(browParts(s, look.female, m.hair, new THREE.Group(), s * 0.029, 0.033, -0.095, look.brow ?? 1)); b.position.set(s * 0.029, 0.033, -0.095); c.head.add(b); return b; });
+      c.teeth = part(new THREE.BoxGeometry(0.026, 0.0075, 0.006), paint(0xf4efe2), c.head);
+      c.teeth.position.set(0, -0.0672, -0.0762); c.teeth.scale.setScalar(0.0001);
+    }
   }
   c.eyes = makeEyes(look, m, c.head);
   c.mouth = add(new THREE.Mesh(ball(0.0105), paint(0x4a1a18)), c.head);
-  c.mouth.position.set(0, -0.0672, -0.0835);
+  c.mouth.position.set(0, -0.0672, -0.06);
 
   const pieces = {}; // what a loose head looks like
   for (const side of SIDES) {
-    const s = sign[side], hand = add(simple ? makeSimpleHand(side, m.skin, look.gloves ? paint(look.gloves) : null) : makeHand(side, m.skin, null));
+    const s = sign[side], hand = add(look.beast ? makeBeastHand(look, m) : simple ? makeSimpleHand(side, m.skin, look.gloves ? paint(look.gloves) : null) : makeHand(side, m.skin, null));
     const lower = [[loft([[-0.06, 0.044 * big], [-0.055, 0.0595 * big], [0.0, 0.0585 * big], [0.075, 0.0475 * big], [0.08, 0.034]]), look.plate ? m.steel : m.leather]];
     if (!look.plate) for (const y of [-0.03, 0.03]) lower.push([loft([[y - 0.007, 0.043 * big], [y - 0.005, 0.0622 * big - (y + 0.03) * 0.1], [y + 0.005, 0.0617 * big - (y + 0.03) * 0.1], [y + 0.007, 0.043 * big]]), m.gold]);
     const shoulder = [];
@@ -1384,7 +1433,7 @@ function makeCharacter(plainLook, simple = false) {
     const sole = part(loft([[-0.07, 0.012, 0.005], [-0.058, 0.035, 0.008], [0, 0.036, 0.008], [0.05, 0.04, 0.008], [0.12, 0.049, 0.008], [0.165, 0.036, 0.008], [0.188, 0.012, 0.004]]), m.leather, boot);
     sole.rotation.x = -Math.PI / 2; sole.position.y = -0.0725;
     if (look.plate) { const cap = part(loft([[0.02, 0.043, 0.03], [0.06, 0.05, 0.036], [0.12, 0.054, 0.03], [0.17, 0.034, 0.022], [0.19, 0.008, 0.008]]), m.steel, boot); cap.rotation.x = -Math.PI / 2; cap.position.y = -0.044; }
-    c.legs[side] = { upper: add(new THREE.Group()), knee: add(look.plate ? group([loft([[-0.045, 0.035], [-0.03, 0.062 * big], [0.03, 0.062 * big], [0.045, 0.035]]), m.dark]) : new THREE.Group()), lower: add(shin.length ? group(...shin) : new THREE.Group()), shoe: add(bake(boot)) };
+    c.legs[side] = { upper: add(new THREE.Group()), knee: add(look.plate ? group([loft([[-0.045, 0.035], [-0.03, 0.062 * big], [0.03, 0.062 * big], [0.045, 0.035]]), m.dark]) : new THREE.Group()), lower: add(shin.length ? group(...shin) : new THREE.Group()), shoe: add(look.beast ? beastPaw(look, m, true) : bake(boot)) };
     c.feet[side] = { pos: V(), from: V(), t: 1, yaw: 0, ready: false };
     // Where each limb is while the body is being built
     const [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
@@ -1392,9 +1441,9 @@ function makeCharacter(plainLook, simple = false) {
     c.build.set(c.legs[side].upper, [V(hx, hy - THIGH / 2, 0), Q().copy(FLIP)]); c.build.set(c.legs[side].lower, [V(hx, hy - THIGH - SHIN / 2, 0), Q().copy(FLIP)]);
   }
   if (simple) {
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(c.head.children[0].geometry, bakedPaint)); g.add(new THREE.Mesh(c.lips.geometry, bakedPaint));
-    for (const b of c.brows) { const x = new THREE.Mesh(b.geometry, bakedPaint); x.position.copy(b.position); g.add(x); }
+    const g = loose || new THREE.Group();
+    if (!loose) g.add(new THREE.Mesh(c.head.children[0].geometry, bakedPaint));
+    for (const b of c.brows || []) { const x = new THREE.Mesh(b.geometry, bakedPaint); x.position.copy(b.position); g.add(x); }
     for (const e of c.eyes) { const holder = new THREE.Group(); holder.position.copy(e.cross.parent.position); holder.rotation.set(0.06, e.cross.parent.position.x < 0 ? 0.3 : -0.3, 0); holder.add(new THREE.Mesh(CROSS, bakedPaint)); g.add(holder); }
     part(ball(0.04), m.red, g).position.set(0, -0.105, 0.008);
     pieces.head = bake(g);
@@ -1414,6 +1463,7 @@ function joinCharacter(c, soft) {
   const bones = [], undo = [], P = [], N = [], C = [], I = [], SI = [], SW = [], K = [], S = [], T = [], soft01 = [], rigid = [], unbuild = [];
   // K: which part each corner belongs to (0 body, 1-4 arms and legs, 5 head, 6 cape). S: how far along it is, and to the side
   const place = new Map([[c.torso, [0, 0]]]);
+  if (c.tail) place.set(c.tail, [0, -0.1, true]);
   SIDES.forEach((side, i) => {
     const arm = c.arms[side], leg = c.legs[side];
     for (const [part, kind, at, fixed] of [[arm.shoulder, 1 + i, -1, true], [arm.elbow, 1 + i, UPPER_ARM], [arm.lower, 1 + i, UPPER_ARM + FOREARM / 2], [arm.hand, 1 + i, 9, true], [leg.knee, 3 + i, THIGH], [leg.lower, 3 + i, THIGH + SHIN / 2], [leg.shoe, 3 + i, 9, true]]) place.set(part, [kind, at, fixed]);
@@ -1463,6 +1513,7 @@ function joinCharacter(c, soft) {
   c.joined = { torso: [number.get(c.torso), bones.indexOf(c.torso)], pelvis: number.get(c.pelvis), legL: number.get(c.legs.left.upper), legR: number.get(c.legs.right.upper) };
   c.skin = new THREE.SkinnedMesh(g, toon({ vertexColors: true }));
   c.skin.frustumCulled = false;
+  castsShadow(c.skin);
   c.root.add(c.skin);
   c.skin.bind(new THREE.Skeleton(bones, undo), new THREE.Matrix4());
 }
@@ -1589,6 +1640,7 @@ function assemble(c, torso, headQuat, handQuats, handSpots, shoeQuats, dt) {
     mainParts(c).forEach((b, i) => { b.position.lerp(c.saved[i].p, k); b.quaternion.slerp(c.saved[i].q, k); });
   }
   c.pelvis.position.copy(c.split ? j[J.waist] : c.ripped ? hip : c.torso.position); c.pelvis.quaternion.copy(c.ripped ? c.pelvisTurn : c.torso.quaternion); c.pelvis.scale.copy(c.torso.scale);
+  if (c.tail) { c.tail.position.set(0, -0.09 * z, 0.035 * z).applyQuaternion(c.pelvis.quaternion).add(c.split ? j[J.waist] : hip); c.tail.quaternion.copy(c.pelvis.quaternion).multiply(qTmp.setFromAxisAngle(d3.set(0, 0, 1), c.wag || 0)); c.tail.scale.setScalar(z * (c.headTurn && c.headScale.x > 1.7 * 1 ? 1.2 : 1)); }
   if (!c.ripped) { j[J.belly].lerpVectors(hip, neck, 0.4); j[J.waist].copy(j[J.belly]); }
   const noHead = c.cut & CUT.head, cap = c.stumps[0];
   cap.scale.setScalar(noHead ? z : 0.0001);
@@ -1647,6 +1699,7 @@ function poseRagdoll(c, dt) {
   const j = c.j, torso = c.split ? halfTurn(c, false) : torsoFromJoints(j, c.ripped), up = UP.clone().applyQuaternion(torso), down = V().copy(up).multiplyScalar(-1);
   const way = (a, b) => V().subVectors(j[b], j[a]).normalize();
   const headQuat = Q().setFromUnitVectors(up, way(J.neck, J.head)).multiply(torso);
+  if (c.headTurn) headQuat.multiply(c.headTurn);
   const quats = {}, spots = {}, shoes = {};
   for (const side of SIDES) {
     const arm = way(jointOf('el', side), jointOf('ha', side));
@@ -1674,7 +1727,7 @@ function skeletonParts(look, c) {
   for (const side of SIDES) {
     const s = sign[side], arm = c.arms[side], leg = c.legs[side], [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
     const armLimb = { kind: s < 0 ? 1 : 2, top: sy, x: sx }, legLimb = { kind: s < 0 ? 3 : 4, top: hy, x: hx };
-    add(longBone(sx, sy, UPPER_ARM, 0.0135), arm.upper, armLimb);
+    add(longBone(look.beast ? sx - s * 0.02 : sx, sy - (look.beast ? 0.06 : 0.03), UPPER_ARM - (look.beast ? 0.06 : 0.03), 0.0135), arm.upper, armLimb); // starts inside the shoulder
     for (const o of [-1, 1]) add(longBone(sx + o * 0.0115, sy - UPPER_ARM, FOREARM - 0.012, 0.0075), arm.lower, armLimb);
     add(longBone(hx, hy, THIGH, 0.0185), leg.upper, legLimb);
     add(longBone(hx, hy - THIGH, SHIN - 0.035, 0.0135), leg.lower, legLimb); // stops short, so it stays inside the boot
@@ -1691,13 +1744,13 @@ function skeletonParts(look, c) {
   const back = 0.05;
   add(sculpt(Array.from({ length: 24 }, (_, i) => [-0.04 + i * 0.026, i === 0 || i === 23 ? 0.002 : i % 2 ? 0.0135 : 0.0195, i === 0 || i === 23 ? 0.002 : i % 2 ? 0.0135 : 0.0195, back - 0.012 * Math.sin(i / 23 * Math.PI)]), { n: 7, color: BONE_COLOUR }), c.torso);
   add(loft([[0.2, 0.004, 0.003], [0.22, 0.011, 0.005], [0.36, 0.015, 0.006], [0.39, 0.02, 0.006], [0.4, 0.005, 0.003]].map(([y, x, z]) => [y, x * size, z, -0.083 * size]), 6), c.torso);
-  const W = big * (lady ? 0.86 : 1), tube = (points, r, flat) => forge(points.map((p, i) => { const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], way = V(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(), side = V().crossVectors(way, UP).normalize(), up = V().crossVectors(side, way), k = i === 0 || i === points.length - 1 ? 0.6 : 1; return [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([u, v]) => [p[0] + side.x * u * r * k + up.x * v * flat * k, p[1] + side.y * u * r * k + up.y * v * flat * k, p[2] + side.z * u * r * k + up.z * v * flat * k]); }), () => BONE_END);
+  const W = look.beast ? big * 0.74 : big * (lady ? 0.86 : 1), tube = (points, r, flat) => forge(points.map((p, i) => { const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], way = V(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(), side = V().crossVectors(way, UP).normalize(), up = V().crossVectors(side, way), k = i === 0 || i === points.length - 1 ? 0.6 : 1; return [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([u, v]) => [p[0] + side.x * u * r * k + up.x * v * flat * k, p[1] + side.y * u * r * k + up.y * v * flat * k, p[2] + side.z * u * r * k + up.z * v * flat * k]); }), () => BONE_END);
   for (const s of [-1, 1]) {
     for (let r = 0; r < 7; r++) {
       const y = 0.42 - r * 0.036, wide = [0.062, 0.09, 0.106, 0.115, 0.119, 0.117, 0.108][r] * W, deep = [0.052, 0.063, 0.07, 0.074, 0.075, 0.073, 0.068][r] * W, reach = r > 5 ? 0.7 : 0.97;
       add(tube(Array.from({ length: 8 }, (_, i) => { const a = i / 7 * Math.PI * reach; return [s * Math.sin(a) * wide, y - 0.045 * Math.sin(a * 0.55), 0.008 + Math.cos(a) * deep * (a < 1.57 ? 0.72 : 1) - (a > 1.57 ? 0.012 : 0)]; }), 0.0038, 0.0075), c.torso, undefined, RIB);
     }
-    add(tube([[s * 0.012, 0.405, -0.07 * W], [s * 0.07 * W, 0.43, -0.052 * W], [s * 0.155, 0.445, -0.01]], 0.0065, 0.0065), c.torso, undefined, RIB);
+    add(tube([[s * 0.012, 0.405, -0.07 * W], [s * 0.06 * W, 0.42, -0.05 * W], [s * 0.095 * W, 0.42, -0.012]], 0.0065, 0.0065), c.torso, undefined, RIB);
     add(tube([[s * 0.01, -0.005, 0.055], [s * 0.05, 0.045, 0.05], [s * 0.1 * W, 0.06, 0.01], [s * 0.095 * W, 0.02, -0.035], [s * 0.05, -0.05, -0.05], [s * 0.004, -0.06, -0.045]], 0.012, 0.02), c.torso, undefined, RIB);
   }
   // The skull, just inside the face
@@ -1710,6 +1763,7 @@ function skeletonParts(look, c) {
     const nose = part(ball(0.009), hollow, skull); nose.position.set(0, -0.025, front + 0.006); nose.scale.set(0.8, 1.2, 0.8);
     for (let i = 0; i < 6; i++) { const a = (i - 2.5) * 0.17, t = part(new THREE.BoxGeometry(0.008, 0.011, 0.005), white, skull); t.position.set(Math.sin(a) * z * 0.72, -0.0475, cz - Math.cos(a) * z * 0.78); t.rotation.y = -a; } }
   const head = bake(skull);
+  if (look.beast) { head.scale.set(0.95, 0.62, 0.95); head.position.set(0, 0.004, 0.004); }
   head.userData.bone = next++;
   c.head.add(head);
   return list;
@@ -2336,7 +2390,7 @@ function hangPhoto(n) {
 const objects = [];
 // half = half the width, height and depth
 function addObject(mesh, half, x, y, z, { bounce = 0.25, round = false, curl = 0.6, weapon = null } = {}) {
-  scene.add(mesh);
+  scene.add(mesh); castsShadow(mesh);
   const o = { id: objects.length, mesh, half: V(...half), ext: V(...half), pos: mesh.position, vel: V(), spin: V(), start: V(x, y, z), bounce, round, curl, weapon, heldBy: null, stuck: null, holder: null, grace: 0, holdTime: 0, net: { pos: V(x, y, z), quat: Q() }, grounded: false, shadow: makeShadow(Math.min(0.3, Math.max(half[0], half[2]) * 1.15)) };
   o.pos.copy(o.start);
   objects.push(o);
@@ -2378,7 +2432,7 @@ function resetObjects(keep = false) { // keep: what people are carrying stays wi
   for (const o of objects) {
     if ((o.gear !== undefined || keep) && o.holder !== null) continue; // someone is using it
     if (o.heldBy) { o.heldBy.held = null; o.heldBy = null; }
-    o.holder = null; o.grace = 0; o.stuck = null;
+    o.holder = null; o.grace = 0; o.stuck = null; o.planted = null; if (o.solid) o.solid.still = 0;
     o.pos.copy(o.start);
     o.vel.set(0, 0, 0);
     o.spin.set(0, 0, 0);
@@ -2424,7 +2478,8 @@ function land(o, dt) {
 }
 function stepObjects(dt) {
   for (const o of objects) {
-    if (o.heldBy || o.stuck || parked(o) || driven(o)) { measure(o); continue; }
+    if (o.heldBy || o.stuck || parked(o) || driven(o)) { if (o.solid) o.solid.still = 0; if (!o.heldBy) o.planted = null; measure(o); continue; }
+    if (!o.round) { stepSolidObject(o, dt); measure(o); if (!(o.pos.length() < 30)) { o.pos.copy(o.start).setY(1.2); o.vel.set(0, 0, 0); o.spin.set(0, 0, 0); } continue; }
     o.vel.y -= GRAVITY * dt;
     const oldBottom = o.pos.y - o.ext.y;
     o.pos.addScaledVector(o.vel, dt);
@@ -2449,14 +2504,16 @@ function stepObjects(dt) {
   // Objects bumping into, and stacking on, each other
   for (let i = 0; i < objects.length; i++) for (let j = i + 1; j < objects.length; j++) {
     const a = objects[i], b = objects[j];
-    if ((a.heldBy && b.heldBy) || a.stuck || b.stuck || parked(a) || parked(b) || a.heldBy?.holster || b.heldBy?.holster) continue;
+    if ((a.heldBy && b.heldBy) || a.stuck || b.stuck || parked(a) || parked(b) || a.heldBy?.holster || b.heldBy?.holster || a.planted || b.planted) continue;
+    if (a.weapon && b.weapon && !(a.heldBy && a.vel.lengthSq() > 2) && !(b.heldBy && b.vel.lengthSq() > 2)) continue; // loose weapons just lie across each other
     const dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y, dz = b.pos.z - a.pos.z;
     const px = a.ext.x + b.ext.x - Math.abs(dx), py = a.ext.y + b.ext.y - Math.abs(dy), pz = a.ext.z + b.ext.z - Math.abs(dz);
     if (px <= 0 || py <= 0 || pz <= 0) continue;
     if (py <= px && py <= pz) {
       const upper = dy > 0 ? b : a, lower = dy > 0 ? a : b;
       if (upper.heldBy) { if (!lower.grounded) lower.pos.y -= py; }
-      else { upper.pos.y += py; land(upper, dt); }
+      else if (!upper.round && upper.weapon) continue;
+      else { upper.pos.y += py; land(upper, dt); if (upper.solid) upper.solid.still = 0; }
       continue;
     }
     const k = px < pz ? 'x' : 'z', depth = Math.min(px, pz), s = (k === 'x' ? dx : dz) < 0 ? -1 : 1;
@@ -2478,9 +2535,124 @@ function updateShadows() {
   }
 }
 
+// ===== REAL PHYSICS for anything that is not being held =====
+// Each thing is a solid shape with weight. It tumbles in the air, and pushes back wherever one of its corners touches something.
+const STICK_SPEED = 1.5, GRIPPY = 0.5; // how fast a point must be going to stick in the ground, and how rough everything is
+const HEAVY_END = { axe: 0.45, battleaxe: 0.45, halberd: 0.35, mace: 0.5, warhammer: 0.55, club: 0.25, spear: 0.12, trident: 0.15, sword: -0.3, katana: -0.25, greatsword: -0.25, rapier: -0.5, dagger: -0.1, pan: 0.35 }; // where its weight is, along its length
+const nameOf = (spec) => Object.keys(WEAPONS).find((k) => WEAPONS[k] === spec);
+function solidShape(half, spec, size = 1) {
+  const [x, y, z] = [half.x, half.y, half.z].map((n) => n * size), pts = [];
+  let com = 0;
+  if (spec?.blade) { // handle, guard or head, and the tip
+    const [low, high] = spec.blade.map((n) => n * size), axe = spec.sharp && !spec.point, top = axe || !spec.sharp;
+    for (const s of [-1, 1]) { pts.push(V(s * 0.014 * size, -y, 0), V(0, -y + 0.01, s * 0.016 * size)); const w = top ? (low + high) / 2 : low; pts.push(V(0, w, s * z), V(s * x, w, 0)); if (top) pts.push(V(0, high, s * z * 0.8)); }
+    pts.push(V(0, y, 0)); pts.tip = pts.length - 1; if (axe) pts.edge = pts.findIndex((p) => p.z < -z * 0.95);
+    com = (HEAVY_END[nameOf(spec)] || 0) * y;
+  } else if (spec?.shield) for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; pts.push(V(Math.cos(a) * x, i % 2 ? y : -y, Math.sin(a) * z)); }
+  else for (const a of [-1, 1]) for (const b of [-1, 1]) for (const c of [-1, 1]) pts.push(V(a * x, b * y, c * z));
+  const sq = (a, b) => 3 / Math.max(1e-5, a * a + b * b);
+  return { pts, com: V(0, com, 0), turn: V(sq(y, z), sq(x, z), sq(x, y)) }; // turn: how easily it spins each way
+}
+const r1 = V(), r2 = V(), r3v = V(), r4 = V(), rq = new THREE.Quaternion(), rq2 = new THREE.Quaternion();
+// Turns a push in the world into a change of spin
+function spinFrom(b, push, out) { rq2.copy(b.quat).invert(); out.copy(push).applyQuaternion(rq2); out.x *= b.shape.turn.x; out.y *= b.shape.turn.y; out.z *= b.shape.turn.z; return out.applyQuaternion(b.quat); }
+const hitNormal = V();
+// Is this spot inside the floor, a wall or a table? Gives how deep, and sets hitNormal
+function inside(p, was) {
+  let deep = -p.y; hitNormal.set(0, 1, 0); let table = null;
+  for (const k of ['x', 'z']) { const d = Math.abs(p[k]) - ARENA; if (d > 0 && d > deep) { deep = d; hitNormal.set(0, 0, 0)[k] = -Math.sign(p[k]); } }
+  for (const t of tables) {
+    const dx = p.x - t.x, dz = p.z - t.z, px = t.hx - Math.abs(dx), pz = t.hz - Math.abs(dz), py = t.height - p.y;
+    if (px <= 0 || pz <= 0 || py <= 0) continue;
+    const top = was ? was.y > t.height - 0.02 : false, least = top || py < Math.min(px, pz, 0.14) ? py : Math.min(px, pz);
+    if (least <= deep) continue;
+    deep = least; table = t;
+    if (least === py) hitNormal.set(0, 1, 0); else if (px < pz) hitNormal.set(Math.sign(dx) || 1, 0, 0); else hitNormal.set(0, 0, Math.sign(dz) || 1);
+  }
+  inside.table = table;
+  return deep;
+}
+// One small step for one solid thing. Returns how hard it landed
+function moveSolid(b, dt, { bounce = 0.25, stick = null } = {}) {
+  const { pts, com } = b.shape, { pos, quat, vel, spin } = b;
+  vel.y -= GRAVITY * dt;
+  if (spin.lengthSq() > 900) spin.multiplyScalar(30 / spin.length());
+  const centre = r1.copy(com).applyQuaternion(quat).add(pos); // it turns round its heaviest point
+  centre.addScaledVector(vel, dt);
+  const w = spin.length();
+  if (w > 1e-4) quat.premultiply(rq.setFromAxisAngle(r2.copy(spin).divideScalar(w), w * dt)).normalize();
+  spin.multiplyScalar(1 - 0.12 * dt);
+  pos.copy(centre).sub(r2.copy(com).applyQuaternion(quat));
+  let hard = 0, touching = 0, lift = 0;
+  for (let pass = 0; pass < 3; pass++) for (let i = 0; i < pts.length; i++) {
+    const arm = V().copy(pts[i]).sub(com).applyQuaternion(quat), at = V().copy(centre).add(arm), v = V().crossVectors(spin, arm).add(vel), before = r4.copy(at).addScaledVector(v, -dt), deep = inside(at, before);
+    if (deep <= 0) continue;
+    const n = V().copy(hitNormal), into = -v.dot(n);
+    if (!pass) { touching++; if (into > hard) hard = into; }
+    if (!pass && stick && into > 0 && stick(i, n, into, at, v)) return -1;
+    if (into > 0) {
+      const back = pass || into < 0.7 ? 0 : bounce, ease = 1 + V().crossVectors(spinFrom(b, r2.crossVectors(arm, n), r3v), arm).dot(n), j = (1 + back) * into / ease;
+      const slide = v.addScaledVector(n, into), fast = slide.length();
+      vel.addScaledVector(n, j); spin.add(spinFrom(b, r2.crossVectors(arm, n).multiplyScalar(j), r3v));
+      if (fast > 1e-3) { slide.divideScalar(fast); const e2 = 1 + V().crossVectors(spinFrom(b, r2.crossVectors(arm, slide), r3v), arm).dot(slide), f = -Math.min(GRIPPY * j, fast / e2); vel.addScaledVector(slide, f); spin.add(spinFrom(b, r2.crossVectors(arm, slide).multiplyScalar(f), r3v)); }
+    }
+    lift = Math.max(0, deep - 0.001) * 0.7;
+    if (lift > 0) { centre.addScaledVector(n, lift); pos.addScaledVector(n, lift); }
+  }
+  if (touching) { spin.multiplyScalar(Math.exp(-2.2 * dt)); vel.x *= 1 - 0.6 * dt; vel.z *= 1 - 0.6 * dt; }
+  // Has it come to rest? It must have stayed in one place for a bit, and be lying on something
+  b.air = touching ? 0 : (b.air || 0) + dt;
+  const r = b.rest ||= { pos: V().copy(pos), quat: Q().copy(quat) };
+  if (b.air < 0.12 && r.pos.distanceTo(pos) < 0.0063 && Math.abs(r.quat.x * quat.x + r.quat.y * quat.y + r.quat.z * quat.z + r.quat.w * quat.w) > 0.9997) b.still = (b.still || 0) + dt;
+  else { b.still = 0; r.pos.copy(pos); r.quat.copy(quat); }
+  b.touching = touching;
+  return hard;
+}
+// Should this point stick in, instead of bouncing?
+function sticks(b, spec, i, n, into, v) {
+  if (!spec?.sharp) return null;
+  const axis = r2.set(0, 1, 0).applyQuaternion(b.quat), down = -axis.dot(n);
+  if (i === b.shape.pts.tip && spec.point && into > STICK_SPEED && down > 0.55) return { way: V().copy(axis), deep: clamp(0.045 + (into - STICK_SPEED) * 0.022, 0.045, 0.17) * (spec === WEAPONS.dagger ? 0.7 : 1) };
+  const edge = V(0, 0, -1).applyQuaternion(b.quat);
+  if (i === b.shape.pts.edge && into > 2.6 && -edge.dot(n) > 0.6) return { way: edge, deep: 0.045 };
+  return null;
+}
+function plant(o, s, at, n, into) { // in it goes
+  const extra = at.dot(n) - surfaceAt(at, n);
+  o.pos.addScaledVector(n, -extra).addScaledVector(s.way, s.deep);
+  o.vel.set(0, 0, 0); o.spin.set(0, 0, 0);
+  o.planted = { table: inside.table, angle: inside.table ? flipAngle(inside.table) : 0, age: 0, quat: Q().copy(o.mesh.quaternion), pos: V().copy(o.pos), at: V().copy(at), side: V().crossVectors(s.way, Math.abs(s.way.y) > 0.9 ? V(1, 0, 0) : UP).normalize(), shake: Math.min(0.16, into * 0.018) };
+  thump(at, 0.35); sound('stickin', at); burst(at, inside.table ? 0x9a7248 : 0xb0a894, 9, 1.5);
+}
+const surfaceAt = (at, n) => n.y > 0.5 ? (inside.table ? inside.table.height : 0) : inside.table ? (n.x ? inside.table.x + n.x * inside.table.hx : inside.table.z + n.z * inside.table.hz) * (n.x || n.z) : -ARENA;
+const flipAngle = (t) => flipTables.find((f) => f.home === t || f === t)?.angle ?? 0;
+function unplant(o) {
+  if (!o.planted) return;
+  sound('stickin', o.planted.at); burst(o.planted.at, 0xb0a894, 6, 1.2);
+  o.planted = null;
+}
+// It quivers for a moment after it goes in
+function quiver(o, dt) {
+  const p = o.planted; p.age += dt;
+  if (p.table && Math.abs(flipAngle(p.table) - p.angle) > 0.03) { unplant(o); return; } // the table went over
+  if (p.age > 0.9) return;
+  const turn = Q().setFromAxisAngle(p.side, Math.sin(p.age * 62) * p.shake * Math.exp(-p.age * 6));
+  o.mesh.quaternion.copy(p.quat).premultiply(turn); o.pos.copy(p.pos).sub(p.at).applyQuaternion(turn).add(p.at);
+}
+function stepSolidObject(o, dt) {
+  const b = o.solid ||= { pos: o.pos, quat: o.mesh.quaternion, vel: o.vel, spin: o.spin, shape: solidShape(o.half, o.weapon), still: 0 };
+  if (o.planted) { quiver(o, dt); return; }
+  if (b.still > 0.5) { // asleep, until something moves it or what it is lying on goes away
+    if (o.vel.lengthSq() < 0.03) { o.vel.set(0, 0, 0); o.spin.set(0, 0, 0); b.check = (b.check || 0) - dt; if (b.check > 0) return; b.check = 0.25; if (b.shape.pts.some((p) => { const at = r1.copy(p).applyQuaternion(b.quat).add(b.pos); at.y -= 0.012; return inside(at, null) > 0; })) return; }
+    b.still = 0;
+  }
+  const was = o.vel.lengthSq(), hard = moveSolid(b, dt, { bounce: o.bounce, stick: o.weapon?.sharp ? (i, n, into, at, v) => { const s = sticks(b, o.weapon, i, n, into, v); if (s) plant(o, s, at, n, into); return !!s; } : null });
+  o.grounded = b.touching > 0;
+  if (hard > 1.1 && was > 0.5) { o.noise = o.noise || 0; if (performance.now() - o.noise > 90) { o.noise = performance.now(); if (o.weapon && o.weapon !== WEAPONS.staff && o.weapon !== WEAPONS.club && o.weapon !== WEAPONS.bow) bodyNoise('clank', o.pos, Math.min(0.55, hard * 0.09), 1); else bodyNoise('step', o.pos, Math.min(0.9, hard * 0.14), 0.9); } }
+}
 // ===== THE BOOK OF RULES =====
 // Change the settings here. Everyone in the room can use it.
-const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true, type: -1, dummy: true, tall: 1 }; // type -1 is a mix of everything
+const rules = { sandbox: false, count: 2, map: 1, level: 1, fight: true, spray: true, type: -1, dummy: true, giants: true }; // type -1 is a mix of everything
 const LEVELS = [{ name: 'Easy', damage: 8, slow: 1.45, health: 0.75 }, { name: 'Normal', damage: ENEMY_DAMAGE, slow: 1, health: 1 }, { name: 'Hard', damage: 22, slow: 0.72, health: 1.35 }];
 const BOOK_W = 0.72, BOOK_H = 0.46;
 const bookTurn = Q().setFromAxisAngle(V(1, 0, 0), -0.75);
@@ -2522,17 +2694,18 @@ function bookButtons() {
   add(295, 112, 235, 66, 'Sandbox', rules.sandbox, { sandbox: true });
   add(50, 226, 110, 74, '−', false, { count: Math.max(1, rules.count - 1) }, true);
   add(420, 226, 110, 74, '+', false, { count: Math.min(MAX_ENEMIES, rules.count + 1) }, true);
-  add(50, 352, 80, 66, '‹', false, { type: rules.type < 0 ? TYPES.length - 1 : rules.type - 1 }, true);
-  add(450, 352, 80, 66, '›', false, { type: rules.type >= TYPES.length - 1 ? -1 : rules.type + 1 }, true);
+  add(50, 352, 80, 66, '‹', false, { type: rules.type < 0 ? LAST_KIND : rules.type - 1 }, true);
+  add(450, 352, 80, 66, '›', false, { type: rules.type >= LAST_KIND ? -1 : rules.type + 1 }, true);
   LEVELS.forEach((l, i) => add(50 + i * 163, 470, 153, 66, l.name, rules.level === i, { level: i }));
   add(50, 590, 235, 66, 'Enemies: ' + (rules.fight ? 'fight' : 'calm'), rules.fight, { fight: !rules.fight });
   add(295, 590, 235, 66, 'Red spray: ' + (rules.spray ? 'on' : 'off'), rules.spray, { spray: !rules.spray });
   for (let n = 1; n < MAPS.length; n++) add(n % 2 ? 622 : 867, 102 + ((n - 1) >> 1) * 54, 235, 48, MAPS[n].name, rules.map === n, { map: n });
   const away = mapNumber !== rules.map;
   add(622, 430, 480, 100, travel > 0 ? 'Leaving in ' + Math.ceil(travel) + '… (stop)' : away ? 'Start' : rules.sandbox ? 'Bring in enemies' : waveOn || nextWave > 0 ? 'Stop waves' : 'Start waves', true, 'start', true);
+  add(622, 536, 480, 38, 'Shadows: ' + (shadowsOn ? 'on (turn off if it feels slow)' : 'off'), shadowsOn, 'shadows');
   add(622, 580, 235, 72, 'Clear yard', false, 'clear');
   if (mapNumber !== 0) add(867, 580, 235, 72, 'Go to lobby', false, 'lobby');
-  add(622, 664, 235, 56, 'Giants: ' + ['none', 'some', 'all'][rules.tall], rules.tall > 0, { tall: (rules.tall + 1) % 3 });
+  add(622, 664, 235, 56, mapNumber > 0 ? 'Add a giant' : 'Giants, animals: ' + (rules.giants ? 'yes' : 'no'), mapNumber === 0 && rules.giants, mapNumber > 0 ? 'giant' : { giants: !rules.giants });
   add(867, 664, 235, 56, 'Dummy: ' + (rules.dummy ? 'on' : 'off'), rules.dummy, { dummy: !rules.dummy });
   return b;
 }
@@ -2582,7 +2755,7 @@ function drawBook() {
   } else {
   words('Book of rules', 290, 56, 50, '#7a2622'); words('Where to fight', 862, 62, 50, '#7a2622');
   words('How many enemies', 290, 203, 30); words(String(rules.count), 290, 265, 70);
-  words('Which enemies', 290, 328, 30); words(rules.type < 0 ? 'Mixed' : TYPES[rules.type].name, 290, 387, 46, '#7a2622');
+  words('Which enemies', 290, 328, 30); words(enemyName(rules.type), 290, 387, 46, '#7a2622');
   words('How tough', 290, 446, 30); words('More rules', 290, 565, 30);
   }
   buttons.forEach((b, i) => {
@@ -2613,6 +2786,7 @@ function pressBook(i) {
   sound('page', BOOK);
   if (b.action.page !== undefined) bookPage = b.action.page;
   else if (b.action.look !== undefined) changeLook(b.action.look, b.action.by);
+  else if (b.action === 'shadows') setShadows(!shadowsOn);
   else if (b.action === 'random') randomLook();
   else if (b.action === 'plain') { myLook = noLook(); lookIsNew(); }
   else if (b.action.mix !== undefined) mixPick = b.action.mix;
@@ -2627,7 +2801,8 @@ function useRule(action) {
     else if (rules.sandbox) spawnEnemies(rules.count);
     else if (waveOn || nextWave > 0) stopWaves();
     else startWave();
-  } else if (action === 'lobby') goToMap(0);
+  } else if (action === 'giant') addGiant();
+  else if (action === 'lobby') goToMap(0);
   else if (action === 'clear') { stopWaves(); resetObjects(); }
   else if (action && typeof action === 'object') setRules(action);
 }
@@ -2635,11 +2810,11 @@ function setRules(change) {
   if (typeof change.sandbox === 'boolean' && change.sandbox !== rules.sandbox) { rules.sandbox = change.sandbox; stopWaves(); }
   if (Number.isInteger(change.count)) rules.count = clamp(change.count, 1, MAX_ENEMIES);
   if (Number.isInteger(change.map)) { rules.map = clamp(change.map, 1, MAPS.length - 1); travel = 0; }
-  if (Number.isInteger(change.type)) rules.type = clamp(change.type, -1, TYPES.length - 1);
+  if (Number.isInteger(change.type)) rules.type = clamp(change.type, -1, LAST_KIND);
   if (Number.isInteger(change.level)) rules.level = clamp(change.level, 0, 2);
   if (typeof change.fight === 'boolean') rules.fight = change.fight;
   if (typeof change.spray === 'boolean') rules.spray = change.spray;
-  if (Number.isInteger(change.tall)) rules.tall = clamp(change.tall, 0, 2);
+  if (typeof change.giants === 'boolean') rules.giants = change.giants;
   if (typeof change.dummy === 'boolean') rules.dummy = change.dummy;
 }
 function goToMap(n) {
@@ -2750,7 +2925,7 @@ function stepRagdoll(f, dt) {
         h.gap = target.distanceTo(p[h.part]);
         if (h.gap > STRETCH) target.lerp(p[h.part], 1 - STRETCH / h.gap);
       }
-      p[h.part].lerp(target, 0.9);
+      p[h.part].lerp(target, h.item === null ? 0.9 : h.who === -1 ? 0.8 : 0.16); // bodies are heavy on a blade
     }
     for (let i = 0; i < JOINTS; i++) {
       const r = gone(i) ? 0.02 : JOINT_SIZE[i] * z, q = p[i];
@@ -2784,7 +2959,7 @@ function stepRagdoll(f, dt) {
 // ----- Holding on to someone, with a hand or a blade that is stuck in them -----
 // h = { who: player number, side, part: joint number, item: object number or null, off }
 function holdTarget(h, at) {
-  if (h.item !== null) return V().copy(at).addScaledVector(h.pull, 0.003); // a stuck blade drags them gently
+  if (h.item !== null) return h.goal ? V().copy(h.goal) : V().copy(at); // wherever the blade is taking them
   const hand = h.who === net.id ? myHands[h.side] : friends.get(h.who)?.now?.[h.side];
   return hand ? palmOf(hand) : V().copy(at);
 }
@@ -2814,10 +2989,12 @@ function dragHeld(f, dt) {
     const other = f.holds.find((x) => x !== h && x.item === null && h.item === null);
     // Two hands pulling in different directions take them off their feet too
     if (other && holdTarget(h, at).distanceTo(holdTarget(other, holdPoint(f, other))) > at.distanceTo(holdPoint(f, other)) + STRETCH) { goLimp(f, 'rag', V()); return; }
-    const stuck = h.item !== null, step = stuck ? V(h.pull.x, 0, h.pull.z).multiplyScalar(dt * 2) : V(move.x, 0, move.z).multiplyScalar(1 - Math.exp(-18 * dt));
-    if (step.length() > (stuck ? 0.5 * dt : 0.12)) step.multiplyScalar((stuck ? 0.5 * dt : 0.12) / step.length());
+    const stuck = h.item !== null;
+    if (stuck && (move.y > 0.1 || move.length() > 0.42)) { goLimp(f, 'rag', V()); return; } // heaved off their feet
+    const step = stuck ? V(move.x, 0, move.z).multiplyScalar(1 - Math.exp(-7 * dt)) : V(move.x, 0, move.z).multiplyScalar(1 - Math.exp(-18 * dt));
+    if (step.length() > (stuck ? 1.5 * dt : 0.12)) step.multiplyScalar((stuck ? 1.5 * dt : 0.12) / step.length());
     f.pos.add(step);
-    f.lean.addScaledVector(step, stuck ? 3 : 1.2);
+    f.lean.addScaledVector(step, stuck ? 0.8 : 1.2);
   }
   f.stagger = Math.max(f.stagger, 0.45);
   if (f.id && f.t > 5 && f.holds.every((h) => h.item === null)) { f.holds = []; enter(f, 'stunned'); f.wait = 0.4; } // breaks free
@@ -2826,10 +3003,11 @@ function dragHeld(f, dt) {
 // ===== STABBING, WOUNDS AND TEARING =====
 const STRETCH = 0.15;      // how far a body can be stretched, in metres, before something gives
 const STRETCH_TIME = 0.14; // how long it holds on at full stretch, in seconds
-const SLIP = 0.05;         // how far you can wiggle a stuck blade before it starts to cut
+const SLIP = 0.075;        // how far you can yank a stuck blade sideways before it starts to cut
 const CUT_SPEED = 0.9;     // how fast a stuck blade can cut sideways, in metres per second
 const THICK = { body: 0.2, head: 0.17, limb: 0.09 }; // how far until a blade comes out of the back, in metres
-const STICK = 0.018;       // how hard it is to get a stuck blade moving
+const STICK = 0.035, SLIDING = 0.012; // how hard it is to get a stuck blade moving, and to keep it moving
+const SWIVEL = 0.4;        // how far a blade can lean in a wound before the whole body turns with it, in radians
 const CUT_LIMIT = { body: 0.15, head: 0.08, limb: 0.065 }; // sideways distance until it comes out of the side
 
 // What comes off when you pull too hard on each joint (see LIMBS)
@@ -2891,6 +3069,7 @@ function beginStab(hand, f, stab) {
 }
 function endStab(hand) {
   const { f } = hand.stab, item = hand.held?.id ?? 0;
+  dropSecond(hand);
   hand.stab = null;
   hand.points = null;
   hand.cooldowns[f.id] = 0.45;
@@ -2905,19 +3084,33 @@ function releaseStab(hand) {
 }
 const stabSpot = (s) => V().copy(s.entry).add(s.shift).applyQuaternion(turnOf(s.f, s.part)).add(s.f.body.j[s.part]);
 function lockStab(hand, dt) {
-  const s = hand.stab, { f } = s, o = hand.held, spec = o.weapon, frame = turnOf(f, s.part);
+  const s = hand.stab, { f } = s, o = hand.held, spec = o.weapon, frame = turnOf(f, s.part), limp = floppy(f), z = f.body.tall;
   s.time += dt;
   if (f.state === 'off' || partGone(f, s.part)) { endStab(hand); return; }
+  // The blade can lean and turn a bit in the wound. Lean on it harder and their whole body turns too
+  s.first ??= Q().copy(s.turn);
+  const wish = Q().copy(s.first).invert().multiply(Q().copy(frame).invert().multiply(o.mesh.quaternion)); if (wish.w < 0) wish.set(-wish.x, -wish.y, -wish.z, -wish.w);
+  const roll = Q().set(0, wish.y, 0, wish.w).normalize(), lean = Q().copy(wish).multiply(Q().copy(roll).invert()), bent = 2 * Math.acos(clamp(Math.abs(lean.w), 0, 1)), room = limp ? 9 : SWIVEL * (s.zone > 1 ? 1.6 : 1); // off their feet they just hang there, so your hand decides the angle
+  const now = Q().copy(s.first).multiply(Q().slerp(lean, bent > room ? room / bent : 1)).multiply(roll);
+  s.turn.slerp(now, limp ? 1 : 1 - Math.exp(-22 * dt));
+  if (limp) for (const v of f.flop) v.multiplyScalar(Math.exp(-1.6 * dt));
+  if (bent > room && dt > 0 && net.mode !== 'client') lever(f, Q().copy(o.mesh.quaternion).multiply(Q().copy(frame).multiply(now).invert()), dt);
   // Where your real hand wants the handle to be, and where the body lets it be
   const want = V(0, spec.grip, 0).applyQuaternion(o.mesh.quaternion).add(o.pos);
   const quat = Q().copy(frame).multiply(s.turn), axis = V(0, 1, 0).applyQuaternion(quat);
-  const reach = spec.blade[1] - spec.grip;
-  const handle = stabSpot(s).addScaledVector(axis, s.depth - reach);
-  const gap = want.sub(handle), along = gap.dot(axis), side = gap.addScaledVector(axis, -along), pull = side.length();
-  // The body holds on to the blade: small movements do nothing, and it is slower to push in than to pull out
-  const thick = THICK[s.zone ? s.zone === 1 ? 'head' : 'limb' : 'body'] * (f.type.look?.big ?? 1) * f.body.tall, tight = f.type.look?.plate && !s.zone ? 0.6 : 1;
-  const push = Math.abs(along) < STICK ? 0 : along - Math.sign(along) * STICK, rate = (along > 0 ? (s.depth < 0.07 ? 4.5 : s.through ? 3.4 : 2.2) * tight : 3.4) * dt;
-  s.depth = Math.min(s.depth + clamp(push, -rate, rate), spec.blade[1] - spec.blade[0] - 0.02);
+  const reach = spec.blade[1] - spec.grip, most = spec.blade[1] - spec.blade[0] - 0.02;
+  const gap = V().copy(want).sub(stabSpot(s).addScaledVector(axis, s.depth - reach)), along = gap.dot(axis), side = V().copy(gap).addScaledVector(axis, -along), pull = side.length();
+  // Flesh grips the blade: it takes a real shove to start it moving, then it slides
+  const thick = THICK[s.zone ? s.zone === 1 ? 'head' : 'limb' : 'body'] * (f.type.look?.big ?? 1) * z, tight = f.type.look?.plate && !s.zone ? 0.6 : 1, grip = s.time - (s.slidAt ?? -9) < 0.3 ? SLIDING : STICK;
+  const push = Math.abs(along) < grip ? 0 : along - Math.sign(along) * SLIDING, rate = (along > 0 ? (s.depth < 0.07 ? 4.5 : s.through ? 3 : 2) * tight : 2.8) * dt, was = s.depth;
+  if (push) s.slidAt = s.time;
+  s.depth += clamp(push, -rate, rate);
+  // Hold someone up on a blade and their own weight carries them down it, or off the end if it points at the floor
+  if (limp && Math.abs(axis.y) > 0.45 && Math.min(f.body.j[J.hip].y, f.body.j[J.neck].y) > 0.3 * z && !f.holds.some((h) => h.item === null)) { s.depth += Math.sign(axis.y) * (Math.abs(axis.y) - 0.4) * 0.85 * dt; if (!s.scrape || s.time - s.scrape > 0.3) { s.scrape = s.time; buzz(hand, 0.2, 60); } }
+  if (s.eject > 0) { s.eject -= dt; s.depth -= 3.4 * dt; } // kicked off it
+  if (s.depth > was && stabSpot(s).addScaledVector(axis, s.depth).y < -0.05) s.depth = was; // the point has hit the ground
+  s.depth = Math.min(s.depth, most);
+  const slid = s.depth - was;
   s.deepest ??= s.depth;
   if (s.depth > s.deepest + 0.045) { // every bit deeper does more damage
     s.deepest = s.depth;
@@ -2934,13 +3127,13 @@ function lockStab(hand, dt) {
     hurtFighter(f, { spine, dir: axis, power: 1, zone: s.zone, damage: 10 * strength(spec) });
   }
   // Twisting the weapon makes it worse
-  const rel = Q().copy(quat).invert().multiply(o.mesh.quaternion); let angle = 2 * Math.atan2(rel.y, rel.w);
-  if (angle > Math.PI) angle -= Math.PI * 2; else if (angle < -Math.PI) angle += Math.PI * 2;
+  const angle = 2 * Math.atan2(roll.y, roll.w);
   s.turned ??= angle;
   if (Math.abs(angle - s.turned) > 0.6 && s.time > 0.15) { s.turned = angle; hurtFighter(f, { dir: axis, power: 0.7, zone: s.zone, damage: 8 * strength(spec) }); spray(stabSpot(s), V().copy(axis).multiplyScalar(-1), 6, 1.8); sound('slice', stabSpot(s)); buzz(hand, 0.8, 60); }
   if (s.depth < -0.01 && s.time > 0.08) { releaseStab(hand); return; }
-  if (Math.hypot(pull, along) > 1.3) { releaseStab(hand); hand.arriving = true; return; }
-  if (pull > SLIP && dt > 0) {
+  if (gap.length() > 1.3) { releaseStab(hand); hand.arriving = true; return; }
+  const swipe = V().copy(hand.vel).addScaledVector(axis, -hand.vel.dot(axis)).length(); // a steady pull moves the body, a quick yank cuts it
+  if (pull > SLIP && dt > 0 && (swipe > 1.25 || pull > 0.32 && net.mode !== 'client')) {
     // The edge cuts sideways through the body
     const cut = Math.min(pull - SLIP, CUT_SPEED * dt), way = V().copy(side).divideScalar(pull);
     s.shift.addScaledVector(V().copy(way).applyQuaternion(Q().copy(frame).invert()), cut);
@@ -2950,13 +3143,87 @@ function lockStab(hand, dt) {
     if (s.dealt > 7) { hurtFighter(f, { dir: way, power: 0.6, zone: s.zone, damage: s.dealt }); s.dealt = 0; markWound(f, s, 0.035 + s.shift.length()); }
     if (s.shift.length() > (s.zone ? s.zone === 1 ? CUT_LIMIT.head : CUT_LIMIT.limb : CUT_LIMIT.body) * Math.sqrt(f.body.tall)) { tearOut(hand, way, V().crossVectors(axis, way)); return; }
   }
-  s.pull = V().copy(side).multiplyScalar(Math.min(1, 0.35 / (pull || 1)));
-  if (net.mode !== 'client') { const h = f.holds.find((x) => x.who === 0 && x.side === hand.side && x.item === o.id); if (h) h.pull.copy(s.pull); }
+  // Whatever is left over drags their body along with your hand
+  s.pull = V().copy(want).sub(stabSpot(s).addScaledVector(axis, s.depth - reach));
+  if (s.pull.length() > 0.6) s.pull.multiplyScalar(0.6 / s.pull.length());
+  if (!limp && along > 0) s.pull.addScaledVector(axis, -0.6 * s.pull.dot(axis)); // standing people brace against a push
+  if (net.mode !== 'client') { const h = f.holds.find((x) => x.who === 0 && x.side === hand.side && x.item === o.id); if (h) (h.goal ||= V()).copy(f.body.j[s.part]).add(s.pull); }
   // Keep the weapon in the body, and your hand on the handle
   o.mesh.quaternion.copy(quat);
   o.pos.copy(stabSpot(s)).addScaledVector(axis, s.depth - spec.blade[1]);
   hand.quat.copy(quat).multiply(Q().copy(hand.gripTurn).invert());
   hand.pos.copy(o.pos).sub(V().copy(hand.gripOffset).applyQuaternion(hand.quat));
+  skewer(hand, axis, slid, dt);
+}
+// Leaning on a blade turns the body it is in
+function lever(f, turn, dt) {
+  if (turn.w < 0) turn.set(-turn.x, -turn.y, -turn.z, -turn.w);
+  const a = 2 * Math.acos(clamp(turn.w, -1, 1)), s = Math.sqrt(Math.max(1e-6, 1 - turn.w * turn.w)), spin = V(turn.x, turn.y, turn.z).multiplyScalar(Math.min(a, 1.2) / s);
+  f.yaw += clamp(spin.y, -1, 1) * 4 * dt;
+  f.lean.x += -spin.z * 2.4 * dt; f.lean.z += spin.x * 2.4 * dt;
+}
+// Push the point out of their back and into someone behind them, and you have two people on one blade
+function skewer(hand, axis, slid, dt) {
+  const s = hand.stab, o = hand.held, m = s?.more, tip = V().copy(o.pos).addScaledVector(axis, o.weapon.blade[1]);
+  if (!s) return;
+  if (m) {
+    m.y -= Math.min(0, slid); // they come off first as you pull back
+    if (m.f.state === 'off' || partGone(m.f, m.part) || m.y > o.weapon.blade[1] + 0.02) { dropSecond(hand); return; }
+    const goal = m.goal = V().copy(o.pos).addScaledVector(axis, m.y).add(m.off), h = m.f.holds.find((x) => x.who === 0 && x.side === hand.side && x.item === o.id);
+    if (h && net.mode !== 'client') (h.goal ||= V()).copy(goal);
+    return;
+  }
+  const from = s.tip || tip; s.tip = tip;
+  if (!s.through || dt <= 0 || V().subVectors(tip, from).dot(axis) < 0.7 * dt) return;
+  for (const g of fighters) {
+    if (g === s.f || !g.id || g.boss || g.state === 'off' || g.state === 'back') continue;
+    const hit = touchFighter(g, from, tip, 0.015);
+    if (!hit) continue;
+    const parts = hit.zone === 0 ? [J.hip, J.neck] : hit.ends, part = parts.reduce((a, b) => hit.point.distanceTo(g.body.j[a]) < hit.point.distanceTo(g.body.j[b]) ? a : b);
+    s.more = { f: g, part, y: o.weapon.blade[1] - 0.09, off: V().subVectors(g.body.j[part], hit.point) };
+    hurtFighter(g, { dir: axis, power: 0.9, zone: hit.zone, damage: o.weapon.damage * strength(o.weapon) });
+    markCut(g, hit, V(0, 1, 0)); spray(hit.point, V().copy(axis).multiplyScalar(-1), 12, 2.4); sound('slice', hit.point); buzz(hand, 1, 130);
+    if (net.mode === 'client') send({ t: 'hold', e: g.id, side: hand.side, part, item: o.id }); else addHold(g, { who: 0, side: hand.side, part, item: o.id });
+    return;
+  }
+}
+function dropSecond(hand, s = hand.stab, item = hand.held?.id ?? 0) {
+  if (!s?.more) return;
+  const g = s.more.f; s.more = null;
+  hand.cooldowns[g.id] = 0.45;
+  if (net.mode === 'client') send({ t: 'free', e: g.id, side: hand.side, item }); else dropHold(g, 0, hand.side, item);
+}
+
+// ----- Pinned to a wall, a table or the ground -----
+const PIN_TIME = 7; // seconds until someone who is still alive works themselves free
+const behindWall = (p) => p.y < 0.01 || Math.abs(p.x) > ARENA - 0.14 || Math.abs(p.z) > ARENA - 0.14 || tables.some((t) => Math.abs(p.x - t.x) < t.hx && Math.abs(p.z - t.z) < t.hz && p.y < t.height);
+function updatePins(dt) {
+  if (net.mode === 'client') return;
+  for (const f of fighters) if (f.holds.some((h) => h.who === -1 && objects[h.item].stuck?.f !== f)) f.holds = f.holds.filter((h) => h.who !== -1 || objects[h.item].stuck?.f === f);
+  for (const o of objects) {
+    if (!o.stuck) { o.pinned = 0; continue; }
+    const { f, part } = o.stuck;
+    if (o.pinned > 0) {
+      o.pinned += dt;
+      if (o.pinned > PIN_TIME && alive(f)) { o.pinned = 0; o.fly = 0; f.holds = f.holds.filter((h) => h.who !== -1 || h.item !== o.id); }
+      continue;
+    }
+    if (!(o.fly > 0)) continue;
+    o.fly -= dt;
+    const tip = V(0, o.weapon.blade[1], 0).applyQuaternion(o.mesh.quaternion).add(o.pos);
+    if (!behindWall(tip) || f.boss || f.state === 'back') continue;
+    o.pinned = 0.001; o.fly = 0;
+    if (!floppy(f)) goLimp(f, 'rag', V());
+    for (const v of f.flop) v.multiplyScalar(0.2);
+    f.holds.push({ who: -1, side: 'pin' + o.id, part, item: o.id, goal: V().copy(f.body.j[part]) });
+    effect('chips', tip); thump(tip, 1); sound('thud', tip);
+  }
+}
+// Where a blade is in them, so they can clutch at it
+function impaledAt(f) {
+  for (const side of SIDES) { const s = myHands[side].stab; if (s?.f === f) return stabSpot(s); }
+  for (const o of objects) if (o.stuck?.f === f && o.weapon?.blade) return V(0, o.weapon.blade[1] - (o.stuck.depth || 0.1), 0).applyQuaternion(o.mesh.quaternion).add(o.pos);
+  return null;
 }
 // Came out of the side, and took a piece with it
 function tearOut(hand, way, normal) {
@@ -3180,7 +3447,7 @@ function binPiece(p) { scene.remove(p.mesh); if (p.mesh.own) p.mesh.geometry.dis
 function dropPiece(mesh, pos, quat, vel, r) {
   if (replaying) return { mesh };
   if (loosePieces.length > 14) binPiece(loosePieces.shift());
-  scene.add(mesh);
+  scene.add(castsShadow(mesh));
   mesh.position.copy(pos); mesh.quaternion.copy(quat);
   const piece = { mesh, vel, spin: V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(12), life: 9, r, with: null };
   loosePieces.push(piece);
@@ -3200,21 +3467,19 @@ function updatePieces(dt) {
     if (p.life <= 0) { binPiece(p); loosePieces.splice(i, 1); continue; }
     p.size ??= V().copy(p.mesh.scale);
     p.mesh.scale.copy(p.size).multiplyScalar(clamp(p.life / 0.6, 0.01, 1));
-    p.vel.y -= GRAVITY * dt;
-    at.addScaledVector(p.vel, dt);
-    keepOutOfTables(at, 0.05);
-    const turn = p.spin.length();
-    if (turn > 0.05) p.mesh.quaternion.premultiply(qTmp.setFromAxisAngle(V().copy(p.spin).divideScalar(turn), turn * dt)).normalize();
-    if (at.y < p.r) {
-      at.y = p.r;
-      p.vel.y = p.vel.y < -1 ? -p.vel.y * 0.3 : 0;
-      const slow = Math.exp(-6 * dt);
-      p.vel.x *= slow; p.vel.z *= slow;
-      p.spin.multiplyScalar(Math.exp(-7 * dt));
-      // Lie down flat
-      const axis = V(0, 1, 0).applyQuaternion(p.mesh.quaternion), flat = V(axis.x, 0, axis.z);
-      if (flat.lengthSq() > 0.001) p.mesh.quaternion.premultiply(qTmp2.identity().slerp(qTmp.setFromUnitVectors(axis, flat.normalize()), 1 - Math.exp(-9 * dt))).normalize();
+    if (p.planted) continue;
+    if (!p.solid) { // work out its shape the first time it moves
+      const P = p.mesh.geometry.attributes.position.array, low = V(9, 9, 9), high = V(-9, -9, -9), q = V();
+      for (let k = 0; k < P.length; k += 9) { q.set(P[k], P[k + 1], P[k + 2]); for (const a of ['x', 'y', 'z']) { low[a] = Math.min(low[a], q[a]); high[a] = Math.max(high[a], q[a]); } }
+      const k = p.mesh.scale.x, half = V().subVectors(high, low).multiplyScalar(0.5), mid = V().copy(low).add(high).multiplyScalar(0.5 * k);
+      if (!p.spec) half.multiplyScalar(0.86); // limbs are rounder than a box
+      p.solid = { pos: at, quat: p.mesh.quaternion, vel: p.vel, spin: p.spin, shape: solidShape(p.spec ? V(...p.spec.half) : half, p.spec, k), still: 0 };
+      if (!p.spec) { p.solid.shape.com.copy(mid); for (const c of p.solid.shape.pts) c.add(mid); }
     }
+    if (p.solid.still > 0.5) continue;
+    const fell = moveSolid(p.solid, dt / 2, { bounce: 0.2, stick: p.spec?.sharp ? (i, n, into, spot, v) => { const s = sticks(p.solid, p.spec, i, n, into, v); if (s) { at.addScaledVector(s.way, s.deep); p.vel.set(0, 0, 0); p.spin.set(0, 0, 0); p.planted = true; sound('stickin', spot); } return !!s; } : null });
+    if (!p.planted && p.solid.still <= 0.5) moveSolid(p.solid, dt / 2, { bounce: 0.2 });
+    if (fell > 1.4 && performance.now() - (p.noise || 0) > 120) { p.noise = performance.now(); bodyNoise(p.spec ? 'clank' : 'step', at, Math.min(0.7, fell * 0.1), 0.85); }
   }
 }
 const SPRAY = 0xc4161c;
@@ -3251,7 +3516,7 @@ function dropWeapon(f, push = V()) {
   if (!f.weapon || !f.armed || replaying) return;
   f.armed = false;
   const piece = dropPiece(new THREE.Mesh(f.weapon.geometry, bakedPaint), V().copy(f.weapon.position), Q().copy(f.weapon.quaternion), V().copy(push).multiplyScalar(0.8).add(V(0, 1, 0)), 0.03);
-  piece.mesh.scale.setScalar(f.body.tall); piece.f = f;
+  piece.mesh.scale.setScalar(f.body.tall); piece.f = f; piece.spec = f.spec;
 }
 
 
@@ -3782,7 +4047,7 @@ function readHand(hand, i) {
 }
 
 // Each hand remembers where it is, what it holds and how fast it moves
-const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, input: noInput(), wasTrigger: false, wasWheel: false, wasKick: false, reading: false, touching: false, dragFrom: null, hold: null, stab: null, table: null, bookTrigger: false, source: null, controller: null, fresh: true,
+const newHand = (side) => ({ side, pos: V(0, 1, 0), quat: Q(), last: V(0, 1, 0), vel: V(), turning: V(), held: null, arriving: false, gripOffset: V(), gripTurn: Q(), wasGripping: false, cooldowns: {}, points: null, attack: 0, charge: 0, input: noInput(), wasTrigger: false, wasWheel: false, wasKick: false, reading: false, touching: false, dragFrom: null, hold: null, stab: null, table: null, bookTrigger: false, source: null, controller: null, fresh: true,
   spell: 0, trigger: 0, spent: false, badge: null,
   orb: part(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8a2a })),
   aim: part(new THREE.SphereGeometry(0.022, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0b0 })) });
@@ -3825,6 +4090,7 @@ function distanceTo(o, point) {
 function take(hand, o) {
   const worn = !!o.heldBy?.holster; // straight from a holster it always comes out the right way up
   if (o.heldBy) { releaseStab(o.heldBy); o.heldBy.held = null; }
+  hand.tug = o.planted ? null : undefined;
   // Is it stuck in someone?
   const inside = o.weapon?.point && o.pos.distanceTo(hand.pos) < 0.9 ? o.stuck?.f ?? fighters[o.inside] : null, depth = o.stuck?.depth ?? 0.16;
   o.stuck = null; o.inside = null;
@@ -3928,9 +4194,12 @@ function letGo(hand, throwVelocity) {
   o.boost = mine().weapon * (mine().name === 'Rogue' ? 1.6 : 1); // throwing damage
   o.vel.copy(throwVelocity || hand.vel);
   if (o.vel.length() > 14) o.vel.multiplyScalar(14 / o.vel.length());
-  o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
-  if (stuck) { o.vel.set(0, 0, 0); o.spin.set(0, 0, 0); if (net.mode === 'client') { o.inside = stuck.f.id; o.grace = 0; o.net.pos.copy(o.pos); o.net.quat.copy(o.mesh.quaternion); } else o.stuck = stuck; }
-  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: pack(o.vel), b: o.boost, s: stuck ? [stuck.f.id, stuck.part, r3(stuck.depth), ...pack(stuck.off), ...pack(stuck.turn)] : undefined });
+  // It keeps the spin that your hand gave it
+  if (renderer.xr.isPresenting) o.spin.copy(hand.turning).multiplyScalar(0.85); else o.spin.set(o.vel.z, 0, -o.vel.x).multiplyScalar(o.weapon ? 1.5 : 0.8);
+  if (o.solid) o.solid.still = 0;
+  if (o.planted) { o.vel.set(0, 0, 0); o.spin.set(0, 0, 0); }
+  if (stuck) { o.vel.set(0, 0, 0); o.spin.set(0, 0, 0); if (net.mode === 'client') { o.inside = stuck.f.id; o.grace = 0; o.net.pos.copy(o.pos); o.net.quat.copy(o.mesh.quaternion); } else { o.stuck = stuck; o.fly = 0.1; } }
+  send({ t: 'drop', id: o.id, p: pack(o.pos), q: pack(o.mesh.quaternion), v: pack(o.vel), b: o.boost, w: pack(o.spin), s: stuck ? [stuck.f.id, stuck.part, r3(stuck.depth), ...pack(stuck.off), ...pack(stuck.turn)] : undefined });
 }
 function carry(hand, dt) {
   const o = hand.held;
@@ -3939,6 +4208,13 @@ function carry(hand, dt) {
   const turn = Q().copy(hand.quat).multiply(hand.gripTurn);
   const spot = V().copy(hand.gripOffset).applyQuaternion(hand.quat).add(hand.pos);
   steerWithBoth(hand, turn, spot);
+  if (o.planted) { // stuck in the ground: it stays there until you really pull
+    hand.tug ??= V().copy(spot);
+    const pull = V().subVectors(spot, hand.tug).length();
+    if (hand.arriving && spot.distanceTo(o.pos) > 0.45) { unplant(o); hand.tug = undefined; } // called from far away
+    else if (pull < 0.11) { hand.arriving = false; if (pull > 0.03) buzz(hand, 0.1 + pull * 3, 20); return; }
+    else { unplant(o); hand.arriving = true; buzz(hand, 0.9, 90); }
+  }
   if (hand.arriving) {
     const left = V().subVectors(spot, o.pos), d = left.length(), step = (3 + d * 6) * dt;
     if (d <= step + 0.01) { hand.arriving = false; hand.points = null; buzz(hand, 0.5, 40); }
@@ -3972,6 +4248,13 @@ function checkHits(hand, dt) {
   hand.points = now;
   if (!before || before.at.length !== now.at.length || dt < 0.001) return;
   const walked = V().subVectors(player.position, lastSpot);
+  // Blade against a raised blade
+  const edge = hand.held?.weapon?.blade && hand.vel.length() > 1.3 ? hand.held.weapon.blade.map((y) => V(0, y, 0).applyQuaternion(hand.held.mesh.quaternion).add(hand.held.pos)) : null;
+  if (edge) for (const f of fighters) {
+    if (f.state !== 'block' || !f.weapon || hand.cooldowns[f.id] > 0) continue;
+    const meet = gapBetween(edge[0], edge[1], f.blade[0], f.blade[1]);
+    if (meet.gap < 0.09) { stopBlade(hand, f, { point: meet.where }, V().copy(hand.vel).normalize(), hand.vel.length()); return; }
+  }
   for (let i = 0; i < now.at.length; i++) {
     const a = before.at[i], b = now.at[i];
     const move = V().subVectors(b, a).sub(walked), speed = Math.min(12, move.length() / dt);
@@ -3988,13 +4271,14 @@ function checkHits(hand, dt) {
       const out = V().subVectors(hit.point, hit.centre).normalize();
       const axis = w?.point && V(0, 1, 0).applyQuaternion(hand.held.mesh.quaternion);
       // Moving point first into the body or head is a stab, anything else is a swing
-      let stab = axis && i < 2 && direction.dot(axis) > 0.72 && speed > 1.4 && f.id && !f.boss;
+      let stab = axis && i < 2 && direction.dot(axis) > 0.68 && speed > 1.15 && f.id && !f.boss;
       // Armour turns away a weak thrust
       const glance = stab && f.type.look?.plate && hit.zone === 0 && Math.min(speed, hand.vel.length()) < 2.1;
       if (glance) { stab = false; hand.points = null; }
       // A cut works best when the edge leads. Hitting with the flat of the blade is more of a slap
       const edge = !w?.sharp || !renderer.xr.isPresenting ? 1 : Math.abs(V(0, 0, 1).applyQuaternion(hand.held.mesh.quaternion).dot(direction));
       const clean = glance ? 0 : clamp((edge - 0.2) / 0.45, 0, 1);
+      if (!f.boss && guarding(f, hand.pos, hit.zone)) { stopBlade(hand, f, hit, direction, speed); return; }
       const fist = !hand.held, heavy = fist && heavyPunch(hand, speed);
       const damage = stab ? w.damage * 1.2 : w ? w.damage * clamp(speed / 6, 0.3, 1.5) * (w.sharp ? 0.4 + 0.65 * clean : 1) : (heavy ? 17 : 10) * clamp(speed / 4, 0.5, 1.5);
       const sneaky = fromBehind(f, direction);
@@ -4055,6 +4339,7 @@ function kick() {
       const j = f.body.j[J.hip], to = V(j.x - from.x, 0, j.z - from.z), d = to.length();
       if (d > 1.25 || to.divideScalar(d || 1).dot(way) < 0.6) continue;
       landed = true;
+      for (const side of SIDES) if (myHands[side].stab?.f === f) myHands[side].stab.eject = 0.4; // off the end of your blade
       hurtFighter(f, { dir: way, power: 4.2, damage: 12 * mine().kick, blunt: 16, flags: KNOCK });
       bang(f, V(j.x, Math.max(0.2, j.y), j.z).addScaledVector(way, -0.17), way, 1.4, false);
       if (!renderer.xr.isPresenting) viewPunch = 1;
@@ -4107,7 +4392,7 @@ function checkEnemyBlades() {
     }
     if (f.doneWith === f.swings) continue;
     const head = me.head.position, hip = me.pelvis.position;
-    if (gapBetween(a, b, head, hip).gap < 0.19) {
+    if (gapBetween(a, b, head, hip).gap < 0.19 + (f.type.wide || 0)) {
       f.doneWith = f.swings;
       hurtMe(LEVELS[rules.level].damage * f.type.hurt);
     }
@@ -4563,6 +4848,7 @@ function dress(cls, choices, shirt) {
 }
 function throwAway(body) {
   scene.remove(body.root);
+  { const i = roundShadows.indexOf(body.shadow); if (i >= 0) roundShadows.splice(i, 1); }
   body.root.traverse?.((o) => o.geometry?.dispose?.());
   body.skin?.skeleton?.dispose?.();
 }
@@ -5474,6 +5760,9 @@ const TYPES = [
   { name: 'Warlord', kind: 'greatsword', health: 340, speed: 1.25, style: 'melee', reach: 1.5, hurt: 1.8, windup: 1.35, poise: 3.4,
     look: { skin: 0x9c6b4c, hair: 0x4a4744, shirt: 0x6e1f22, trousers: 0x2a2224, shoes: 0x2a2224, plate: true, helm: 'crown', beard: 1.2, steel: 0xc29a45, cape: 0x7a1b20, gloves: 0x2a2224, big: 1.2, jaw: 1.4, eyes: 0x8a3b1c } },
 ];
+// Giants are a kind of their own: ten feet tall, slow, and very hard to stop. They are number 8 in the book
+const GIANT = { name: 'Giant', kind: 'club', other: 'battleaxe', health: 300, speed: 1.45, style: 'melee', reach: 1.7, hurt: 1.9, windup: 1.4, poise: 4.4 };
+const GIANT_KIND = TYPES.length, enemyName = (n) => n < 0 ? 'Mixed' : n === GIANT_KIND ? GIANT.name : n === WOLF_KIND ? 'Wolf' : n === BEAR_KIND ? 'Bear' : TYPES[n].name;
 // Every kind comes as a man and a woman. These are the differences for the second version of each
 const OTHERS = [
   { female: true, hair: 0xc98a3a, braids: true, stubble: false, skin: 0xe6b795, eyes: 0x4d8a5a, big: 0.96 },
@@ -5487,19 +5776,20 @@ const OTHERS = [
 ];
 // Finished bodies that nobody is using. The oldest ones are thrown away when there are too many
 const kits = [], MOST_SPARE = 14;
-const kindOf = (n) => n % 16 >= 8 && TYPES[n % 8].other || TYPES[n % 8].kind; // the second version may carry something else
+const kindOf = (n) => n >= BEASTS ? 'fangs' : n >= GIANTS ? (n % 16 >= 8 ? GIANT.other : GIANT.kind) : n % 16 >= 8 && TYPES[n % 8].other || TYPES[n % 8].kind; // the second version may carry something else
 function addSpare(kit) {
   kit.body.root.visible = false;
   kits.push(kit);
   while (kits.length > MOST_SPARE) { let i = kits.findIndex((k) => !lineup.list.includes(k.n)); if (i < 0) i = 0; throwAway(kits.splice(i, 1)[0].body); }
 }
 function makeKit(n) {
-  const t = TYPES[n % 8], look = lookFor(n), kind = kindOf(n), body = makeCharacter(look, true), kit = { n, body, shield: null, type: { ...t, look } }, z = body.tall;
-  if (z > 1) Object.assign(kit.type, { health: Math.round(t.health * 2.3), speed: t.speed * 1.2, reach: t.reach > 3 ? t.reach : t.reach * z, hurt: t.hurt * 1.45, windup: t.windup * 1.25, poise: t.poise * 1.9 });
+  const t = n >= BEASTS + 400 ? BEAR : n >= BEASTS ? WOLF : n >= GIANTS ? GIANT : TYPES[n % 8], look = lookFor(n), kind = kindOf(n), body = makeCharacter(look, true), kit = { n, body, shield: null, type: { ...t, look } }, z = body.tall;
+  kit.weapon = null;
+  if (t.beast) { body.root.visible = false; return kit; }
   kit.weapon = weaponModel(kind);
-  body.root.add(kit.weapon); kit.weapon.scale.setScalar(z);
+  body.root.add(castsShadow(kit.weapon)); kit.weapon.scale.setScalar(z);
   kit.grip = gripFor(WEAPONS[kind], kind === 'bow' ? 'left' : 'right');
-  if (t.style === 'shield') { kit.shield = weaponModel('shield'); body.root.add(kit.shield); kit.shield.scale.setScalar(z); kit.shieldGrip = gripFor(WEAPONS.shield, 'left'); }
+  if (t.style === 'shield') { kit.shield = weaponModel('shield'); body.root.add(castsShadow(kit.shield)); kit.shield.scale.setScalar(z); kit.shieldGrip = gripFor(WEAPONS.shield, 'left'); }
   body.root.visible = false;
   return kit;
 }
@@ -5513,6 +5803,8 @@ function setType(f, n) {
 // Which kinds turn up in each wave, when the book is set to mixed
 function pickType(i) {
   if (rules.type >= 0) return rules.type;
+  if (rules.giants && (rules.sandbox ? i === rules.count - 1 && rules.count > 2 : wave > 1 && wave % 3 === 0 && i === 1)) return GIANT_KIND; // one now and then
+  if (rules.giants && (rules.sandbox || wave > 1) && i > 0) { const r = Math.random(); if (r < 0.15) return WOLF_KIND; if (r < 0.2 && (rules.sandbox || wave > 3)) return BEAR_KIND; }
   if (!rules.sandbox && wave % 4 === 0 && i === 0) return 7; // a Warlord leads every fourth wave
   const pool = rules.sandbox ? [0, 1, 2, 3, 4, 5, 6] : wave < 2 ? [0, 0, 1] : wave < 3 ? [0, 1, 3, 2] : wave < 5 ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6, 6];
   return i < 3 && rules.sandbox ? pool[(Math.floor(performance.now() / 700) + i * 2) % pool.length] : pool[Math.floor(Math.random() * pool.length)];
@@ -5622,10 +5914,9 @@ function updateDarts(dt, real) {
 // A person's number says everything about them, so everyone in a room sees the same faces.
 // number = kind of enemy (0-7) + 8 for the second version + 16 x which person
 const PEOPLE = 50, KINDS = 16;
-// Add 800 to anyone's number and you get the same person, but ten feet tall
+// Numbers from 800 up are giants
 const GIANTS = KINDS * PEOPLE, TEN_FEET = 1.765; // times normal height
-const validPerson = (n) => Number.isInteger(n) && n >= 0 && n < GIANTS * 2;
-const tallAllowed = (n) => rules.tall === 1 || (n >= GIANTS) === (rules.tall === 2);
+const validPerson = (n) => Number.isInteger(n) && n >= 0 && n < BEASTS + 800;
 const SKINS = [0xf6d8c4, 0xefc7aa, 0xe3b596, 0xd9a47c, 0xcf9a72, 0xc08a60, 0xa9744c, 0x94603f, 0x7d4e33, 0x68402b, 0x543222, 0x43291d];
 const HAIRS = [0x14100e, 0x14100e, 0x241812, 0x3a2519, 0x5a3820, 0x7a4c28, 0xa06a34, 0xc99548, 0xe2bd74, 0x8a3d22, 0x9f5528], GREYS = [0x8d8a87, 0xb8b4ae, 0xe6e3dc], DYED = [0xb0263a, 0x2f62c0, 0x2f9a6a, 0x7a3fb0, 0xe06aa8, 0x1fa3b5];
 const EYES = [0x3b2416, 0x54361f, 0x6d4a26, 0x8a6a2c, 0x4f7a4a, 0x3f8a6a, 0x4d78a8, 0x6f93b5, 0x7a8794];
@@ -5639,7 +5930,12 @@ function dice(n) { // the same number always gives the same rolls
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 function lookFor(n) {
-  if (n >= GIANTS) return { ...lookFor(n - GIANTS), tall: TEN_FEET };
+  if (n >= BEASTS) return beastLook(n);
+  if (n >= GIANTS) { // furs, bare arms, big bellies and wild hair
+    const roll = dice(n), some = (list) => list[Math.floor(roll() * list.length)], base = lookFor(n - GIANTS), lady = base.female, fur = some([0x6b4a30, 0x54402f, 0x7d6a52, 0x3f3732, 0x8a5a34]);
+    return { skin: base.skin, hair: base.hair, eyes: base.eyes, female: lady, big: 1.14 + roll() * 0.12, belly: roll() < 0.65 ? 0.4 + roll() * 0.6 : 0, shirt: fur, trim: some([0xd9c9a4, 0xb9a27c, 0x2f2a28]), trousers: some(LEGS), shoes: some(SHOES), bare: !lady && roll() < 0.55, sleeves: 0.03, skirt: 0.3 + roll() * 0.12,
+      style: lady ? some(['long', 'messy', 'plait', 'locs', 'afro']) : some(['bald', 'messy', 'topknot', 'mohawk', 'long', 'locs']), beard: !lady && roll() < 0.7 ? 0.8 + roll() * 1.1 : 0, warpaint: roll() < 0.6 ? some([0x2b5f8f, 0xb03a2e, 0xe8e2d4, 0x3f8a4a]) : undefined, paintKind: Math.floor(roll() * 4), scarf: roll() < 0.5 ? fur : undefined, cape: roll() < 0.35 ? fur : undefined, tall: TEN_FEET };
+  }
   const k = n % 8, second = n % KINDS >= 8, person = Math.floor(n / KINDS), base = second ? { ...TYPES[k].look, ...OTHERS[k] } : TYPES[k].look;
   if (!person) return { ...base, female: !!base.female };
   const roll = dice(n), pick = (list) => list[Math.floor(roll() * list.length)], between = (a, b) => a + (b - a) * roll(), odds = (p) => roll() < p;
@@ -5696,8 +5992,11 @@ function lookFor(n) {
 let lineup = { key: '', list: [] }, buildRest = 0;
 const spareOf = (n) => kits.find((k) => k.n === n);
 const quietNow = () => !fighters.some((f) => f.id && !f.dummy && alive(f));
-function choosePerson(type) { return (rules.tall === 2 || rules.tall === 1 && Math.random() < 0.18 ? GIANTS : 0) + type + (Math.random() < 0.5 ? 8 : 0) + KINDS * Math.floor(Math.random() * PEOPLE); }
-const castKey = (back = 0) => [rules.sandbox, rules.type, rules.count, rules.tall, wave - back, mapNumber].join();
+function choosePerson(type) {
+  if (type >= WOLF_KIND) return BEASTS + (type === BEAR_KIND ? 400 : 0) + Math.floor(Math.random() * 400);
+  if (type === GIANT_KIND) return GIANTS + Math.floor(Math.random() * GIANTS);
+  return type + (Math.random() < 0.5 ? 8 : 0) + KINDS * Math.floor(Math.random() * PEOPLE); }
+const castKey = (back = 0) => [rules.sandbox, rules.type, rules.count, rules.giants, wave - back, mapNumber].join();
 function planCast() {
   const list = [];
   wave++; // who would come in the next wave
@@ -5707,7 +6006,6 @@ function planCast() {
     for (let t = 0; t < 6 && list.some((n) => n % GIANTS === best % GIANTS || Math.floor(n / KINDS) % SKINS.length === Math.floor(best / KINDS) % SKINS.length && n % 8 === type); t++) best = choosePerson(type);
     list.push(best);
   }
-  if (rules.tall === 1 && list.length > 2 && !list.some((n) => n >= GIANTS)) list[list.length - 1] += GIANTS; // always at least one in a big group
   wave--;
   lineup = { key: castKey(), list };
 }
@@ -5720,6 +6018,158 @@ function updateCast(dt) {
   if (missing === undefined) return;
   buildRest = 0.3;
   addSpare(makeKit(missing));
+}
+// ===== ANIMALS: wolves and bears =====
+// They use the same joints as people, but on all fours: arms are front legs, and the chest faces the ground.
+// So everything that works on a person works on them too.
+const WOLF = { name: 'Wolf', kind: 'fangs', health: 60, speed: 3.7, style: 'beast', beast: 'wolf', reach: 2.5, hurt: 0.8, windup: 0.85, poise: 0.9, wit: 0.9, wide: 0.1 };
+const BEAR = { name: 'Bear', kind: 'fangs', health: 330, speed: 1.5, style: 'beast', beast: 'bear', reach: 2.0, hurt: 1.9, windup: 1, poise: 4, wit: 0.12, wide: 0.14 };
+const WOLF_KIND = GIANT_KIND + 1, BEAR_KIND = GIANT_KIND + 2, LAST_KIND = BEAR_KIND;
+const BEASTS = 1600; // numbers 1600-1999 are wolves, 2000-2399 are bears
+function beastLook(n) {
+  const roll = dice(n), some = (list) => list[Math.floor(roll() * list.length)], bear = n >= BEASTS + 400;
+  const [fur, belly] = bear ? some([[0x5a3a24, 0x7a5436], [0x3a2a22, 0x56402f], [0x7a5230, 0xa07848], [0x26201e, 0x4a3a30], [0xe4ddcc, 0xf4efe2]]) : some([[0x6f7378, 0xc9c6bd], [0x4b4e55, 0x9a9a98], [0x8a7558, 0xd8c8a6], [0x2b2c31, 0x55565c], [0xd9d8d4, 0xf3f1ea], [0x7a5a40, 0xc2a482]]);
+  return { beast: bear ? 'bear' : 'wolf', skin: fur, hair: fur, shirt: belly, trousers: fur, shoes: new THREE.Color(fur).multiplyScalar(0.62).getHex?.() ?? fur, trim: belly, eyes: bear ? 0x5a3a1e : some([0xd9a42a, 0xc08a2a, 0x8fb0c8]), bracers: false, skirt: 0, big: bear ? 1.3 + roll() * 0.12 : 0.94 + roll() * 0.12, tall: bear ? 1.5 + roll() * 0.14 : 1.08 + roll() * 0.1 };
+}
+function beastTorso(look, m) {
+  const g = new THREE.Group(), bear = look.beast === 'bear', back = new THREE.Color(look.skin).multiplyScalar(0.72), belly = new THREE.Color(look.shirt);
+  const rows = bear ? [[-0.13, 0.04, 0.04, 0.02], [-0.115, 0.1, 0.09, 0.02], [-0.06, 0.15, 0.15, 0.01], [0.03, 0.172, 0.178], [0.15, 0.176, 0.182, -0.01], [0.27, 0.172, 0.186], [0.37, 0.165, 0.185, 0.022], [0.45, 0.138, 0.15, 0.03], [0.51, 0.108, 0.115, 0.03], [0.535, 0.07, 0.075, 0.03]]
+    : [[-0.12, 0.035, 0.035, 0.015], [-0.105, 0.075, 0.07, 0.012], [-0.05, 0.108, 0.108, 0.008], [0.04, 0.106, 0.104, 0.012], [0.14, 0.104, 0.108, 0.008], [0.26, 0.122, 0.14, -0.008], [0.36, 0.13, 0.152, -0.006], [0.44, 0.118, 0.13, 0.006], [0.5, 0.092, 0.1, 0.014], [0.525, 0.06, 0.068, 0.014]];
+  part(sculpt(rows, { n: 20, rows: 17, color: look.skin,
+    move(p, t) { const f = 0.0065 * Math.sin(t * 7 + p.y * 30) * Math.sin(p.y * 46 + t * 3); p.x += Math.sin(t) * f; p.z += Math.cos(t) * f; }, // shaggy
+    tint(p, c, t) { const under = ease(0.25, -0.75, Math.cos(t)); c.lerp(belly, under * 0.85); c.lerp(back, ease(0.55, 0.98, Math.cos(t)) * 0.8); } }), m.skin, g);
+  return bake(g);
+}
+function beastLegs(look, c) {
+  const list = [], bear = look.beast === 'bear', fat = bear ? 1.5 : 1, n = 12, fur = new THREE.Color(look.skin), low = new THREE.Color(look.shoes);
+  for (const side of SIDES) {
+    const s = sign[side], arm = c.arms[side], leg = c.legs[side], [sx, sy] = buildSpot('shoulder', side), [hx, hy] = buildSpot('hip', side);
+    const down = (rows, x, y) => rows.map(([d, r, cz = 0, cx = 0]) => [y - d, r * fat, r * fat, cz, x + s * cx]).reverse();
+    const shade = (x, top, long) => (p, col) => { const d = top - p.y; col.copy(fur).lerp(low, ease(long * 0.55, long * 0.9, d) * 0.9).multiplyScalar(1 - 0.28 * ease(0.01, -0.03, (p.x - x) * s) * ease(long * 0.5, 0, d)); };
+    list.push({ limb: { kind: s < 0 ? 1 : 2, top: sy, x: sx }, geometry: sculpt(down([[-0.04, 0.004, 0, -0.05], [-0.025, 0.05, 0, -0.055], [0.04, 0.076, 0, -0.045], [0.14, 0.059, 0, -0.016], [0.26, 0.038], [0.4, 0.031], [0.52, 0.03], [0.555, 0.022], [0.56, 0.005]], sx, sy), { n, rows: 14, tint: shade(sx, sy, 0.54) }), weigh: (p) => { const d = sy - p.y, top = 1 - ease(-0.02, 0.09, d), lower = ease(0.235, 0.325, d); return [[c.torso, top], [arm.upper, (1 - top) * (1 - lower)], [arm.lower, lower]]; } });
+    list.push({ limb: { kind: s < 0 ? 3 : 4, top: hy, x: hx }, geometry: sculpt(down([[-0.06, 0.03, 0, -0.01], [-0.03, 0.07], [0.06, 0.088], [0.2, 0.074], [0.38, 0.05], [0.5, 0.037], [0.68, 0.031], [0.84, 0.032], [0.885, 0.01]], hx, hy), { n, rows: 15, tint: shade(hx, hy, 0.88) }), weigh: (p) => { const d = hy - p.y, top = 1 - ease(-0.03, 0.12, d), lower = ease(0.395, 0.505, d); return [[c.torso, top], [leg.upper, (1 - top) * (1 - lower)], [leg.lower, lower]]; } });
+  }
+  return list;
+}
+function beastPaw(look, m, hind) {
+  const g = new THREE.Group(), fat = look.beast === 'bear' ? 1.35 : 1, paw = part(new THREE.SphereGeometry(1, 12, 9), paint(look.shoes), g);
+  paw.scale.set(0.04 * fat, 0.027 * fat, 0.056 * fat); paw.position.set(0, hind ? -0.05 : -0.008, hind ? -0.03 : -0.035);
+  for (let i = 0; i < 4; i++) { const claw = part(loft([[0, 0.0055], [0.018, 0.004], [0.03, 0.0008]], 6), m.bone, g); claw.position.set((i - 1.5) * 0.017 * fat, hind ? -0.058 : -0.016, (hind ? -0.07 : -0.076) * fat); claw.rotation.x = -1.9; claw.scale.setScalar(fat * (look.beast === 'bear' ? 1.4 : 1)); }
+  return bake(g);
+}
+function makeBeastHand(look, m) { const hand = new THREE.Group(); for (const name of ['open', 'fist']) { hand.userData[name] = beastPaw(look, m, false); hand.add(hand.userData[name]); } return hand; }
+function beastHead(look, m, c) {
+  const g = new THREE.Group(), bear = look.beast === 'bear', dark = paint(0x1b1817), pale = new THREE.Color(look.shirt), fur = new THREE.Color(look.skin);
+  const add = (geometry, mat, x, y, z, parent = g) => { const p = part(geometry, mat, parent); p.position.set(x, y, z); return p; };
+  const skull = add(sculpt(Array.from({ length: 15 }, (_, i) => { const a = -Math.cos(i / 14 * Math.PI), r = Math.max(0.02, Math.sqrt(Math.max(0, 1 - a * a))); return [a * (bear ? 0.088 : 0.078), (bear ? 0.096 : 0.084) * r, (bear ? 0.1 : 0.096) * r, 0.004]; }), { n: 20, color: look.skin, tint: (p, col) => col.lerp(pale, 0.7 * ease(0.01, -0.05, p.y) * ease(0.02, -0.05, p.z)) }), m.skin, 0, 0.005, 0); void skull;
+  // Snout
+  const long = bear ? 0.075 : 0.115, wide = bear ? 1.35 : 1, snout = add(sculpt([[0, 0.047 * wide, 0.042], [long * 0.35, 0.041 * wide, 0.035], [long * 0.75, 0.032 * wide, 0.027], [long, 0.025 * wide, 0.021], [long + 0.012, 0.008, 0.007]], { n: 14, rows: 9, tint: (p, col) => col.copy(fur).lerp(pale, 0.45 + 0.4 * ease(0.01, -0.02, p.z)) }), m.skin, 0, -0.018, -0.062); snout.rotation.x = -Math.PI / 2;
+  add(ball(0.0145 * (bear ? 1.25 : 1)), dark, 0, -0.008, -0.072 - long).scale.set(1.2, 0.85, 0.8);
+  for (const s of [-1, 1]) {
+    if (bear) { add(ball(0.029), m.skin, s * 0.072, 0.078, 0.016).scale.set(1, 1, 0.55); add(ball(0.018), paint(pale), s * 0.072, 0.077, 0.004).scale.set(1, 1, 0.5); }
+    else { const ear = add(loft([[0, 0.029, 0.014], [0.035, 0.021, 0.01], [0.075, 0.002, 0.002]], 9), m.skin, s * 0.05, 0.062, 0.016); ear.rotation.z = -s * 0.22; const inner = add(loft([[0.006, 0.017, 0.005], [0.035, 0.012, 0.004], [0.058, 0.001, 0.001]], 7), paint(pale), s * 0.0505, 0.063, 0.005); inner.rotation.z = -s * 0.22; }
+    for (let i = 0; i < 3; i++) add(loft([[-0.016 - (i ? 0 : 0.008), 0.0008], [-0.006, 0.0036], [0.004, 0.0042]], 6), m.bone, s * (0.0165 + i * 0.006) * wide, -0.036, -0.052 - long + i * 0.021); // top teeth
+  }
+  c.head.add(bake(g));
+  // The bottom jaw opens
+  const j = new THREE.Group(), jaw = part(sculpt([[0, 0.036 * wide, 0.014], [long * 0.5, 0.03 * wide, 0.0125], [long * 0.95, 0.02 * wide, 0.009], [long, 0.008, 0.004]], { n: 12, rows: 7, tint: (p, col) => col.copy(pale).multiplyScalar(0.92) }), m.skin, j); jaw.rotation.x = -Math.PI / 2; jaw.position.set(0, -0.004, -0.026);
+  const tongue = part(new THREE.SphereGeometry(1, 8, 6), paint(0xb4505a), j); tongue.scale.set(0.017 * wide, 0.005, 0.045); tongue.position.set(0, 0.008, -0.07);
+  for (const s of [-1, 1]) for (let i = 0; i < 2; i++) { const t = part(loft([[0, 0.004], [0.01, 0.003], [0.019, 0.0006]], 6), m.bone, j); t.position.set(s * (0.0145 + i * 0.006) * wide, 0.004, -0.012 - long + i * 0.024); }
+  c.jaw = bake(j); c.jaw.position.set(0, -0.046, -0.04); c.head.add(c.jaw);
+  const loose = new THREE.Group(); loose.add(new THREE.Mesh(c.head.children[0].geometry, bakedPaint)); const low = new THREE.Mesh(c.jaw.geometry, bakedPaint); low.position.copy(c.jaw.position); low.rotation.x = -0.3; loose.add(low);
+  return loose; // what the head looks like once it has come off
+}
+function beastTail(look, m) {
+  const bear = look.beast === 'bear', tip = new THREE.Color(look.shirt), g = new THREE.Group();
+  if (bear) part(ball(0.045), m.skin, g).position.set(0, -0.02, 0);
+  else part(sculpt([[-0.36, 0.003], [-0.33, 0.022], [-0.24, 0.043], [-0.13, 0.04], [-0.04, 0.026], [0.02, 0.02], [0.03, 0.004]], { n: 11, rows: 12, color: look.skin, move: (p, t) => { p.z += 0.06 * ease(0, -0.3, p.y) ** 2 + 0.003 * Math.sin(t * 5 + p.y * 60); }, tint: (p, c) => c.lerp(tip, ease(-0.26, -0.34, p.y)) }), m.skin, g);
+  return bake(g);
+}
+const BEAST_LOOKS_UP = () => Q().setFromAxisAngle(V(1, 0, 0), Math.PI / 2); // their heads point along the spine, not across it
+
+// ----- Moving -----
+const fourLegs = (f) => [0, 1, 2, 3].filter((i) => f.body.keep[i] > 9 && !(f.broken & (1 << i))).length;
+function poseBeast(f, dt) {
+  const bear = f.type.beast === 'bear', z = f.body.tall, turn = yawTurn(f.yaw + f.twist * 0.6), base = V(f.pos.x, 0, f.pos.z), b = f.body, wob = Math.min(1, f.stagger);
+  const v = Math.min(5, b.lastSpot ? V().subVectors(base, b.lastSpot).length() / Math.max(dt, 0.001) : 0); (b.lastSpot ||= V()).copy(base);
+  b.pace = (b.pace || 0) + ((v < 4.9 ? v : 0) / z - (b.pace || 0)) * (1 - Math.exp(-9 * dt));
+  const pace = b.pace, run = ease(1.7, 2.8, pace);
+  b.step = (b.step || 0) + dt * (pace < 0.08 ? 0 : 4.2 + pace * 3.1);
+  const go = Math.min(1, pace / 0.6), reach = Math.min(0.3, 0.1 + pace * 0.085) * go, smooth = (a, c) => ease(a, c, f.t);
+  let hip = V(0, bear ? 0.63 : 0.6, 0.25), neck = V(0, bear ? 0.57 : 0.6, -0.255), lift = 0, rear = 0, jaw = 0.05 + 0.03 * Math.sin(f.time * 7), nod = 0, low = 0;
+  const bite = !bear || f.swings % 3 === 0;
+  if (f.state === 'windup') { const k = smooth(0, 0.35); if (bite) { low = k; jaw = 0.25 * k; } else { rear = k; jaw = 0.5 * k; } }
+  else if (f.state === 'swing') { if (bite) { const k = clamp(f.t / 0.42, 0, 1); lift = Math.sin(k * Math.PI) * (bear ? 0.08 : 0.34); low = 1 - smooth(0, 0.1); jaw = k < 0.7 ? 0.85 : 0.1; nod = 0.25 * Math.sin(k * Math.PI); } else { rear = 1 - smooth(0.3, 0.52); jaw = 0.7; } }
+  else if (f.state === 'recover') { jaw = 0.3; rear = 0; }
+  else if (f.state === 'dodge') { lift = Math.sin(clamp(f.t / 0.42, 0, 1) * Math.PI) * 0.22; }
+  else if (f.state === 'stunned' || f.state === 'held') { jaw = 0.45; nod = Math.sin(f.time * 12) * 0.12 * wob; }
+  if (f.pain > 0) jaw = Math.max(jaw, 0.6);
+  const bob = Math.sin(b.step * 2) * 0.012 * go * (1 - run), leap = run * Math.sin(b.step) * 0.055;
+  hip.y += bob + leap - low * 0.14 - (b.keep[2] < 9 || b.keep[3] < 9 ? 0.05 : 0); hip.z += low * 0.05;
+  neck.y += bob - leap * 0.9 - low * 0.2 - (b.keep[0] < 9 || b.keep[1] < 9 ? 0.1 : 0);
+  if (rear) { hip.lerp(V(0, 0.8, 0.14), rear); neck.lerp(V(0, 1.27, 0.0), rear); }
+  neck.sub(hip).normalize().multiplyScalar(SPINE).add(hip); // the back keeps its length
+  hip.y += lift; neck.y += lift + lift * 0.25;
+  const sway = V(Math.sin(f.time * 10) * 0.03 * wob, 0, 0); hip.add(sway); neck.sub(sway);
+  neck.x += f.lean.x * 0; 
+  const world = (p) => p.applyQuaternion(turn).add(base), tipped = V(f.lean.x, 0, f.lean.z).multiplyScalar(0.35);
+  const hands = {}, soles = {};
+  SIDES.forEach((side, i) => {
+    const s = sign[side], trot = i * Math.PI, gallop = i * 0.5;
+    const phase = (front) => b.step + (1 - run) * (trot + (front ? 0 : Math.PI)) + run * (gallop + (front ? 0 : Math.PI * 0.9));
+    const a = phase(true), h = phase(false), up = (p) => Math.max(0, Math.sin(p)) * (0.07 + run * 0.09) * go;
+    const paw = V(s * (bear ? 0.15 : 0.115), 0.022 + up(a) + lift * 1.15, -0.27 + Math.cos(a) * reach * (1 + run * 0.5) - low * 0.1);
+    if (f.state === 'swing' && bite && !bear) paw.add(V(0, 0.06, -0.24).multiplyScalar(Math.sin(clamp(f.t / 0.42, 0, 1) * Math.PI)));
+    if (rear) { // up on the back legs, then a big swipe with one paw
+      const swipe = f.state === 'swing' ? smooth(0.1, 0.34) : 0, lead = side === (f.swings % 2 ? 'left' : 'right');
+      paw.lerp(lead ? V(s * (0.34 - swipe * 0.5), 1.45 - swipe * 0.55, -0.22 - Math.sin(swipe * Math.PI * 0.7) * 0.46) : V(s * 0.26, 1.12, -0.3), rear);
+    }
+    const sit = V(s * (bear ? 0.12 : 0.09), up(h) + lift * 0.9, 0.35 + Math.cos(h) * reach * (1 + run * 0.5)); if (rear) sit.lerp(V(s * 0.15, 0, 0.12), rear);
+    hands[side] = { pos: world(paw), quat: Q().copy(turn).multiply(Q().setFromAxisAngle(V(1, 0, 0), rear * 0.5 - up(a) * 5)) };
+    soles[side] = { pos: world(sit), tip: -up(h) * 6 };
+    curlFingers(b.arms[side].hand, [0, 0, 0, 0, 0], dt);
+  });
+  f.neck.copy(world(neck)).add(tipped); hip = world(hip);
+  const headTurn = Q().copy(turn).multiply(Q().setFromAxisAngle(V(1, 0, 0), -0.12 - low * 0.05 + nod + run * 0.05)).multiply(Q().setFromAxisAngle(V(0, 1, 0), clamp(f.headTip.x, -0.5, 0.5)));
+  f.headPos.copy(f.neck).add(V(0, 0.105 - low * 0.05 - run * 0.03, -0.115 - run * 0.02).applyQuaternion(turn));
+  // What does the damage: the mouth, or the claws
+  const claw = hands[f.swings % 2 ? 'left' : 'right'].pos;
+  if (bite) { f.blade[0].copy(f.headPos); f.blade[1].copy(f.headPos).add(V(0, -0.02, -0.2).applyQuaternion(headTurn)); } else { f.blade[0].copy(claw); f.blade[1].copy(claw).add(V(0, 0, -0.12).applyQuaternion(turn)); }
+  b.jawOpen = (b.jawOpen || 0) + (jaw - (b.jawOpen || 0)) * (1 - Math.exp(-20 * dt)); b.jaw.rotation.x = -b.jawOpen;
+  b.wag = Math.sin(f.time * (3 + pace * 2)) * (0.16 + 0.1 * go);
+  poseGrown(f, { hip, neck: f.neck, yaw: f.yaw, headPos: f.headPos, headQuat: headTurn, hands, soles }, dt);
+  setEyes(b, f.pain > 0.3 || f.time % 3.3 < 0.1 ? 'shut' : 'open');
+}
+// ----- Thinking -----
+function thinkBeast(f, dt, goal, distance) {
+  const bear = f.type.beast === 'bear', slow = f.type.windup * LEVELS[rules.level].slow, calm = !rules.fight, legs = fourLegs(f) / 4, z = f.body.tall;
+  const step = V(), ahead = (x, speed) => step.set(x, 0, -1).normalize().multiplyScalar(speed * legs).applyQuaternion(yawTurn(f.yaw));
+  const near = distance - (bear ? 0.45 : 0.3) * z; // measured from the nose
+  if (goal && f.state !== 'stunned') {
+    let face = goal;
+    if (f.state === 'walk' && distance > 3) { f.plan = (f.plan ?? 0) - dt; if (f.plan <= 0 || !f.step) { f.plan = 0.2; f.step = nextStep(f.pos, goal); } face = f.step; } else f.step = null;
+    const want = Math.atan2(f.pos.x - face.x, f.pos.z - face.z), diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
+    f.yaw += diff * (1 - Math.exp(-(f.state === 'swing' ? 1.5 : 5) * dt));
+  }
+  f.wait -= dt;
+  const busy = fighters.filter((o) => o !== f && (o.state === 'windup' || o.state === 'swing') && !['archer', 'mage'].includes(o.type.style)).length;
+  if (f.state === 'walk') {
+    if (calm) { if (near > 2.2) ahead(0, f.speed * 0.4); }
+    else if (bear) { if (near > 1.1) ahead(0, near > 3.2 ? 3.3 : f.speed); }
+    else if (near > 2.4) ahead(0, f.speed * (near > 4 ? 1.15 : 0.8));
+    else if (goal) { f.round ||= f.id % 2 ? 1 : -1; if (Math.random() < dt * 0.35) f.round *= -1; ahead(f.round * 3, near < 1.3 ? 2.2 : 1.7); if (near < 1.3) step.add(V(0, 0, 1.6).applyQuaternion(yawTurn(f.yaw))); } // circles round you
+    if (goal && !calm && near < (bear ? 1.25 : 2.3) && f.wait <= 0 && busy < 2) { f.swings++; enter(f, 'windup'); }
+  } else if (f.state === 'windup') { if (bear && near > 0.6) ahead(0, 1.1); if (f.t > (bear ? 0.72 : 0.42) * slow) enter(f, 'swing'); }
+  else if (f.state === 'swing') {
+    const pounce = !bear && near > 0.25, lunge = bear && near > 0.35;
+    if (f.t < 0.42 && (pounce || lunge)) step.copy(V(0, 0, -(bear ? 3 : 5.2)).applyQuaternion(yawTurn(f.yaw)));
+    if (f.t > (bear ? 0.56 : 0.46)) enter(f, 'recover');
+  } else if (f.state === 'recover') {
+    if (!bear && f.t < 0.5) step.copy(V(f.round || 1, 0, 2.6).applyQuaternion(yawTurn(f.yaw))); // bites, then springs away
+    if (f.t > (bear ? 0.7 : 0.55) * slow) { enter(f, 'walk'); f.wait = (0.5 + Math.random() * 1.3) * LEVELS[rules.level].slow; }
+  } else if (f.state === 'stunned' && f.t > f.wait) { enter(f, 'walk'); f.wait = 0.3 + Math.random() * 0.5; }
+  else if (f.state === 'dodge' && f.t > 0.42) { enter(f, 'walk'); f.wait = 0.15; }
+  return step;
 }
 // ===== TIME STOP =====
 const STOP_TIME = 6, STOP_REST = 18;
@@ -5765,8 +6215,8 @@ function makeFighter(id, type) {
 }
 // One of each kind of enemy
 const fighters = [makeFighter(0, -1), ...TYPES.map((_, i) => makeFighter(i + 1, i + (i % 2 ? 8 : 0) + 16 * (1 + Math.floor(Math.random() * 49))))];
-const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down', 'ko', 'crawl', 'back'];
-const UPRIGHT = ['idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'getup'];
+const STATES = ['off', 'idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'rag', 'getup', 'frozen', 'down', 'ko', 'crawl', 'back', 'block', 'dodge'];
+const UPRIGHT = ['idle', 'walk', 'windup', 'swing', 'recover', 'stunned', 'held', 'getup', 'block', 'dodge'];
 function enter(f, state) {
   if (f.state === 'back' && state !== 'off') return; // nothing else can happen to them while time is going backwards
   if (UPRIGHT.includes(state) && cantStand(f)) { if (f.state === 'crawl') return; state = 'crawl'; } // nothing to stand on
@@ -5811,7 +6261,7 @@ function setTypeSwap(a, b) {
 }
 // Someone of that kind who is already built if there is one, or else somebody new
 function readyPerson(kind, free) {
-  const list = [...kits.map((k) => k.n), ...free.map((id) => fighters[id].typeId)].filter((n) => n % 8 === kind && tallAllowed(n));
+  const list = [...kits.map((k) => k.n), ...free.map((id) => fighters[id].typeId)].filter((n) => kind === GIANT_KIND ? n >= GIANTS && n < BEASTS : kind === WOLF_KIND ? n >= BEASTS && n < BEASTS + 400 : kind === BEAR_KIND ? n >= BEASTS + 400 : n < GIANTS && n % 8 === kind);
   return list.length ? list[Math.floor(Math.random() * list.length)] : choosePerson(kind);
 }
 function spawnEnemies(count) {
@@ -5830,6 +6280,16 @@ function spawnEnemies(count) {
     placeFighter(f, x * 0.93 + (Math.abs(x) === ARENA ? 0 : along), z * 0.93 + (Math.abs(x) === ARENA ? along : 0), Math.atan2(x, z), 'walk');
     f.wait = 0.5 + i * 0.5;
   });
+}
+// Brings in one giant on top of whoever is already here
+function addGiant() {
+  if (mapNumber === 0) return;
+  const free = fighters.filter((f) => f.id && !f.boss && !f.dummy && !alive(f)).sort((a, b) => (a.state === 'off' ? 0 : 1) - (b.state === 'off' ? 0 : 1))[0];
+  if (!free) return;
+  const [x, z] = map.gates[Math.floor(Math.random() * map.gates.length)];
+  setType(free, readyPerson(GIANT_KIND, [free.id]));
+  placeFighter(free, x * 0.93, z * 0.93, Math.atan2(x, z), 'walk');
+  free.wait = 0.5;
 }
 function startWave() {
   waveOn = true;
@@ -5889,7 +6349,7 @@ function applyHit(f, hit) {
   if (stopped > 0) { if (f.waiting.length < 24) f.waiting.push(hit); return; }
   if (f.boss) { bossHit(f, hit); return; }
   // A shield stops hits from the front, but not kicks, legs or anything from behind
-  if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT | PIERCE)) && ['walk', 'windup', 'recover'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
+  if (f.guard > 0 && zone < 4 && !(flags & (KNOCK | LIFT | PIERCE)) && ['walk', 'windup', 'recover', 'block', 'dodge'].includes(f.state) && dir.x * Math.sin(f.yaw) + dir.z * Math.cos(f.yaw) > 0.25) {
     f.guard -= damage;
     const at = V(0, 0, -0.35).applyQuaternion(yawTurn(f.yaw)).add(f.neck).add(V(0, -0.2, 0));
     effect('block', at);
@@ -6031,24 +6491,28 @@ function think(f, dt) {
     if (d < distance) { goal = p; distance = d; }
   }
   const calm = !rules.fight;
+  react(f, dt);
   const slow = f.type.windup * LEVELS[rules.level].slow, style = f.type.style, far = style === 'archer' || style === 'mage';
-  if (goal && f.state !== 'stunned') {
+  if (goal && f.state !== 'stunned' && !f.type.beast) {
     // Face them, or face the way round whatever is between you
     let face = goal;
     if (f.state === 'walk' && distance > f.type.reach + 0.3) { f.plan = (f.plan ?? 0) - dt; if (f.plan <= 0 || !f.step) { f.plan = 0.2; f.step = nextStep(f.pos, goal); } face = f.step; } else f.step = null;
     const want = Math.atan2(f.pos.x - face.x, f.pos.z - face.z), diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
     f.yaw += diff * (1 - Math.exp(-(f.state === 'swing' ? 1 : 6) * dt));
   }
-  const step = V(), ahead = (speed) => step.set(0, 0, -speed * (limping(f) ? 0.45 : 1)).applyQuaternion(yawTurn(f.yaw));
+  const beastly = f.type.beast ? thinkBeast(f, dt, goal, distance) : null;
+  const step = beastly || V(), ahead = (speed) => step.set(0, 0, -speed * (limping(f) ? 0.45 : 1)).applyQuaternion(yawTurn(f.yaw));
   const reach = f.type.reach;
-  if (!f.armed) {
+  if (beastly) { if (floppy(f)) return; }
+  else if (!f.armed) {
     // Lost their weapon: backs away, and gives up after a while
     f.health -= 9 * dt;
     if (f.health <= 0) { goLimp(f, 'down', V()); enter(f, 'down'); return; }
     if (f.state === 'windup' || f.state === 'swing') enter(f, 'walk');
     if (f.state === 'walk' && goal && distance < 4) ahead(-0.9);
   }
-  if (f.state === 'walk' && f.armed) {
+  if (beastly) { /* already decided */ }
+  else if (f.state === 'walk' && f.armed) {
     f.wait -= dt;
     if (goal && calm) { if (distance > 2.6) ahead(f.speed * 0.6); }
     else if (goal && distance > reach) ahead(f.speed * (distance > 6 ? 1.6 : 1)); // jog over if you are far away
@@ -6093,6 +6557,8 @@ function think(f, dt) {
     if (f.t > 0.5 * slow) { enter(f, 'walk'); f.wait = (far ? 0.9 : 0.4 + Math.random() * 1.1) * LEVELS[rules.level].slow + (far ? Math.random() : 0); }
   }
   else if (f.state === 'stunned' && f.t > f.wait) { enter(f, 'walk'); f.wait = 0.3 + Math.random() * 0.6; }
+  else if (f.state === 'block' && f.t > BLOCK_TIME) { enter(f, 'walk'); f.wait = Math.min(f.wait, 0.1); } // and hits straight back
+  else if (f.state === 'dodge' && f.t > DODGE_TIME) { enter(f, 'walk'); f.wait = Math.min(f.wait, 0.25); }
 
   const before = V().copy(f.pos);
   f.pos.addScaledVector(step, dt);
@@ -6124,6 +6590,7 @@ function swingPose(f) {
   if (f.type.style === 'archer') return blendPose(BOW_REST, BOW_AIM, f.state === 'windup' ? smooth(f.t / 0.35) : f.state === 'recover' ? 1 - smooth((f.t - 0.3) / 0.4) : 0);
   if (f.type.style === 'mage') return f.state === 'windup' ? blendPose(STAFF_REST, STAFF_UP, smooth(f.t / 0.5)) : f.state === 'recover' ? blendPose(STAFF_CAST, STAFF_REST, smooth((f.t - 0.15) / 0.5)) : STAFF_REST;
   const [MIDDLE, ENDING] = f.body.tall > 1 ? DOWNWARD : [LEVEL_MIDDLE, LEVEL_ENDING];
+  if (f.state === 'block') return blendPose(GUARD, BLOCKING, smooth(f.t / 0.1) * smooth((BLOCK_TIME + 0.05 - f.t) / 0.15));
   if (f.state === 'windup') return blendPose(GUARD, RAISED, smooth(f.t / 0.4));
   if (f.state === 'swing') return f.t < 0.15 ? blendPose(RAISED, MIDDLE, f.t / 0.15) : blendPose(MIDDLE, ENDING, clamp((f.t - 0.15) / 0.15, 0, 1));
   if (f.state === 'recover') return blendPose(ENDING, GUARD, smooth(f.t / 0.5));
@@ -6149,6 +6616,7 @@ function poseGrown(f, o, dt) {
   if (z !== 1) {
     const all = new Set([o.hip, o.neck, o.headPos, f.neck, f.headPos, ...SIDES.map((s) => o.hands[s].pos), ...(o.soles ? SIDES.map((s) => o.soles[s].pos) : [])]);
     if (f.armed && f.weapon && f.state !== 'crawl') all.add(f.weapon.position).add(f.blade[0]).add(f.blade[1]);
+    if (f.type.beast) all.add(f.blade[0]).add(f.blade[1]);
     if (f.shield?.visible && f.state !== 'crawl') all.add(f.shield.position);
     for (const p of all) p.set(f.pos.x + (p.x - f.pos.x) * z, p.y * z, f.pos.z + (p.z - f.pos.z) * z);
   }
@@ -6229,7 +6697,7 @@ function updateFighter(f, dt) {
   f.time += dt;
   f.daze = Math.max(0, f.daze - 5 * dt);
 
-  if (f.state === 'getup' && boss) { // slides along as they get their feet under them
+  if (f.state === 'getup' && boss && !f.type.beast) { // slides along as they get their feet under them
     const step = riseShift(f, f.t) - riseShift(f, f.t - dt);
     f.pos.addScaledVector(V(0, 0, step * f.body.tall).applyQuaternion(yawTurn(f.yaw)), 1);
   }
@@ -6271,17 +6739,23 @@ function updateFighter(f, dt) {
   const yaw = f.yaw + f.twist, turn = yawTurn(yaw), wobble = Math.min(1, f.stagger);
   const breathe = Math.sin(f.time * 1.6) * 0.004;
   const lean = V(Math.sin(f.time * 11) * 0.05 * wobble, 0, 0).applyQuaternion(turn).add(f.lean);
+  if (f.type.beast && f.state !== 'crawl') { poseBeast(f, dt); return; }
   if (f.state === 'getup') { poseGettingUp(f, dt, main); return; }
   if (f.state === 'crawl') { poseCrawl(f, dt); return; }
+  // Wobbly walk: they rock from side to side and roll about a bit
+  const going = clamp(f.body.vel.length() / f.body.tall, 0, 2.2), rock = f.time * (4.2 + going * 2.4), loose = f.state === 'held' ? 0 : 0.35 + going * 0.65;
+  lean.add(V(Math.sin(rock) * 0.085 * loose, 0, (Math.cos(rock * 2) - 0.6) * 0.045 * loose).applyQuaternion(turn));
+  const duck = f.state === 'dodge' ? Math.sin(clamp(f.t / DODGE_TIME, 0, 1) * Math.PI) : 0;
+  if (duck) lean.add(V(0, 0, -0.35 * duck).applyQuaternion(turn));
   const limp = limping(f), hop = limp ? Math.max(0, Math.sin(f.time * 6.5)) * 0.07 : 0;
-  const hip = V(f.pos.x, 0.93 - wobble * 0.06 - (limp ? 0.05 + hop : 0), f.pos.z).addScaledVector(f.lean, 0.1);
+  const hip = V(f.pos.x, 0.93 + Math.abs(Math.cos(rock)) * 0.022 * going - wobble * 0.06 - duck * 0.24 - (limp ? 0.05 + hop : 0), f.pos.z).addScaledVector(f.lean, 0.1);
   if (limp) lean.add(V(limp * -0.12, 0, -hop * 1.5).applyQuaternion(turn));
   f.neck.copy(hip).addScaledVector(V(lean.x, 1, lean.z).normalize(), SPINE + breathe);
   const tip = V(lean.x * 0.7 + f.headTip.x, 1, lean.z * 0.7 + f.headTip.z).normalize();
   const headQuat = Q().setFromUnitVectors(UP, tip).multiply(turn);
   f.headPos.copy(f.neck).addScaledVector(tip, 0.155);
 
-  const hands = {};
+  const hands = {}, clutch = f.state === 'held' || f.state === 'stunned' ? impaledAt(f) : null;
   for (const side of SIDES) {
     const s = sign[side], ready = f.armed && rules.fight && side === 'left' && f.type.style !== 'mage';
     const swing = Math.sin(f.time * 13 + s) * 0.1 * wobble;
@@ -6310,6 +6784,11 @@ function updateFighter(f, dt) {
       f.weapon.quaternion.copy(weaponQuat);
       f.weapon.position.copy(f.grip.offset).applyQuaternion(quat).add(pos);
       f.spec.blade.forEach((y, i) => f.blade[i].set(0, y, 0).applyQuaternion(weaponQuat).add(f.weapon.position));
+    }
+    if (clutch && (side !== main || !f.armed) && !(f.shield && f.guard > 0 && side === 'left')) { // grabs at the blade
+      const unit = V(f.pos.x + (clutch.x - f.pos.x) / f.body.tall, clutch.y / f.body.tall, f.pos.z + (clutch.z - f.pos.z) / f.body.tall), k = Math.min(1, f.t * 5);
+      pos.lerp(unit.add(V(s * 0.045, 0.01, -0.03 + Math.sin(f.time * 9) * 0.008).applyQuaternion(turn)), k);
+      quat = Q().copy(turn).multiply(Q().setFromAxisAngle(V(0, 1, 0), s * 0.9));
     }
     if (f.broken & (side === 'left' ? 1 : 2)) { // a broken arm just swings
       const sway = Math.sin(f.time * 4 + s) * 0.05;
@@ -6370,6 +6849,9 @@ function objectsHitFighters(dt) {
       if (out.lengthSq() < 1e-6) out.copy(o.vel).multiplyScalar(-1);
       out.normalize();
       const into = -out.dot(o.vel), speed = o.vel.length();
+      if (into > 1.5 && !f.boss && guarding(f, V().copy(o.pos).addScaledVector(o.vel, -0.1), hit.zone)) { // knocked out of the air
+        effect('block', hit.point); o.vel.addScaledVector(out, into * 1.5).add(V(0, 1.2, 0)).multiplyScalar(0.6); o.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(22); clash(f, V().copy(out).multiplyScalar(-1), 0.4); continue;
+      }
       if (into > 1.5) {
         const direction = V().copy(o.vel).normalize();
         applyHit(f, { cut: sharp && !f.boss ? cutPlane(f, hit.zone, hit.high, hit.point, V().crossVectors(V(0, 1, 0).applyQuaternion(o.mesh.quaternion), direction)) : undefined, dir: direction, power: 0.4 + into * 0.18, zone: hit.zone, twist: twistSide(hit, direction), damage: into * (o.weapon ? 6.5 : 2) * (o.boost || 1), blunt: sharp ? 0 : into * (o.weapon ? 7 : o.half.length() > 0.2 ? 6 : 4), flags: (sharp && speed > 5 ? SHARP | (hit.high ? HIGH : 0) : 0) | (o.half.length() > 0.25 && !o.weapon && into > 4 ? KNOCK : 0) });
@@ -6379,7 +6861,9 @@ function objectsHitFighters(dt) {
         if (sharp && speed > 5 && f.id && !f.boss && f.state !== 'off' && hit.zone < 2 && !(f.body.cut & CUT.head && hit.zone)) {
           const part = hit.zone ? J.head : J.neck, back = Q().copy(turnOf(f, part)).invert();
           const point = Q().setFromUnitVectors(UP, direction), blade = V(0, o.weapon.blade[1] - 0.16, 0).applyQuaternion(point);
-          o.stuck = { f, part, depth: 0.16, off: V().copy(hit.point).sub(blade).sub(f.body.j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(point) };
+          const deep = o.weapon.point && speed > 6.5 ? Math.min(0.34, (o.weapon.blade[1] - o.weapon.blade[0]) * 0.7) : 0.16; // a hard throw goes right through
+          o.stuck = { f, part, depth: deep, off: V().copy(hit.point).addScaledVector(direction, deep - 0.16).sub(blade).sub(f.body.j[part]).applyQuaternion(back), turn: Q().copy(back).multiply(point) };
+          if (o.weapon.point) { o.fly = 1.1; if (speed > 6.5) goLimp(f, f.state === 'down' ? 'down' : f.state === 'ko' ? 'ko' : 'rag', V().copy(direction).multiplyScalar(speed * 0.55)); } // and carries them with it
           break;
         }
       }
@@ -6425,7 +6909,7 @@ const riseShift = (f, t) => risePlan(f).shift * ease(0.4, 1, t / RISE);
 // Are they on their back or their front, and which way will they face when they stand up?
 function wayUp(f) {
   const j = f.body.j, chest = V(0, 0, -1).applyQuaternion(torsoFromJoints(j)), way = V().subVectors(j[J.neck], j[J.hip]);
-  f.onBack = chest.y > 0;
+  f.onBack = chest.y > 0 && !f.type.beast;
   if (Math.hypot(way.x, way.z) < 0.15) way.copy(chest).multiplyScalar(f.onBack ? -1 : 1); // folded up
   if (f.onBack) way.multiplyScalar(-1);
   return Math.atan2(-way.x, -way.z);
@@ -7027,6 +7511,7 @@ const TWIST = 1.2;                // how far you must twist a limb to break it, 
 const legless = (f) => (f.body.keep[2] < 9) + (f.body.keep[3] < 9);
 function cantStand(f) {
   if (f.boss || !f.id || !f.body?.keep) return false;
+  if (f.type.beast) return !!(f.numb || fourLegs(f) < 3);
   return !!(f.numb || legless(f) || (f.broken & 12) === 12);
 }
 const limping = (f) => f.broken & 4 ? -1 : f.broken & 8 ? 1 : 0;
@@ -7262,7 +7747,7 @@ function panic(f, dt) {
 
 // ===== PAIN: what they sound like and look like =====
 // Everyone has their own voice: bigger people are deeper, and giants are very deep
-const voiceOf = (f) => ({ lady: !!f.type.look?.female, rate: clamp((0.87 + (Math.max(0, f.typeId) * 7 % 13) * 0.022) / (f.type.look?.big ?? 1) ** 0.8 / f.body.tall ** 0.85, 0.5, 1.3) });
+const voiceOf = (f) => f.type.beast ? { says: f.type.beast === 'bear' ? BEAR_SAYS : WOLF_SAYS, rate: 1.1 - (Math.max(0, f.typeId) % 9) * 0.025 } : ({ lady: !!f.type.look?.female, rate: clamp((0.87 + (Math.max(0, f.typeId) * 7 % 13) * 0.022) / (f.type.look?.big ?? 1) ** 0.8 / f.body.tall ** 0.85, 0.5, 1.3) });
 const RANK = { moan: 0, grunt: 1, oof: 2, yell: 2, effort: 0, gasp: 0, scream: 3, death: 4 };
 const HURTS = { moan: 0.45, grunt: 0.65, oof: 0.7, yell: 1, effort: 0, gasp: 0, scream: 1.9, death: 1.6 }; // how long it shows on their face
 // The host decides who cries out, and everyone hears it
@@ -7303,22 +7788,37 @@ function setFace(c, mode, time = 0) {
   if (!c.brows) return;
   const [up, tilt, lid, wide, tall, drop, teeth] = { wince: [-0.0055, 0.34, -0.66, 2.3, 0.62, 0, 1], scream: [0.0035, -0.42, 0.2, 1.85, 2.9, -0.0085, 1], sore: [0.001, -0.3, -0.34, 1.3, 0.55, 0, 0] }[mode] || [0, 0, null, null, null, 0, 0];
   const shake = mode === 'scream' ? Math.sin(time * 37) * 0.08 : 0;
-  c.brows.forEach((b, i) => { const s = i ? 1 : -1; b.position.y = 0.033 + up; b.rotation.z = s * (tilt + shake); });
+  c.brows.forEach((b, i) => { const s = i ? 1 : -1; b.position.y = 0.04 + up; b.scale.setScalar(mode ? 1 : 0.0001); b.rotation.z = s * (tilt + shake); });
   c.mouth.position.y = -0.0672 + drop;
   c.teeth.scale.setScalar(teeth ? 1 : 0.0001);
-  c.lips.scale.setScalar(!mode || mode === 'sore' ? 1 : 0.0001); // hidden behind an open mouth
+  c.mouth.position.z = mode ? -0.0725 : -0.06; // a mouth only shows when something hurts
   if (!mode) return;
+  const hidden = !!c.masked; // behind a mask you only see the eyes
   c.teeth.position.y = -0.0672 + drop + (mode === 'scream' ? 0.0125 : 0.0005); c.teeth.scale.set(mode === 'scream' ? 0.85 : 1.25, mode === 'scream' ? 0.75 : 1, 1);
   setEyes(c, 'open');
-  c.teeth.position.z = mode === 'scream' ? -0.0895 : -0.0885;
-  for (const e of c.eyes) if (mode === 'wince') e.lid.scale.setScalar(1.09);
+  c.teeth.position.z = mode === 'scream' ? -0.0785 : -0.0775;
+  for (const e of c.eyes) if (mode === 'wince') e.lid.scale.setScalar(1.05);
   for (const e of c.eyes) e.lid.rotation.x = lid + (mode === 'wince' ? 0 : shake * 0.6);
   c.mouth.scale.set(wide, tall * (1 + shake), 0.62);
+  if (hidden) { c.mouth.scale.setScalar(0.0001); c.teeth.scale.setScalar(0.0001); }
+}
+// Loose pupils: they swing about as the head moves
+function wobbleEyes(f, dt) {
+  const g = f.googly ||= { at: V().copy(f.headPos), vel: V(), x: 0, y: 0, vx: 0, vy: 0 };
+  if (dt <= 0) return;
+  const v = V().subVectors(f.headPos, g.at).divideScalar(dt); g.at.copy(f.headPos);
+  if (v.length() > 12) v.set(0, 0, 0);
+  const jolt = V().subVectors(v, g.vel).applyQuaternion(Q().copy(f.body.head.quaternion).invert()); g.vel.copy(v);
+  g.vx += jolt.y * 1.6 - (g.x * 190 + g.vx * 7) * dt; g.vy += jolt.x * -1.6 - (g.y * 190 + g.vy * 7) * dt;
+  g.x = clamp(g.x + g.vx * dt, -0.6, 0.6); g.y = clamp(g.y + g.vy * dt, -0.6, 0.6);
+  const daft = floppy(f) ? 0.14 : 0.03; // never quite looking the same way
+  f.body.eyes.forEach((e, i) => { e.ball.rotation.x = -g.x + (i ? daft : -daft) * 0.6; e.ball.rotation.y = g.y + (i ? daft : -daft); });
 }
 function updateFaces(dt) {
   for (const f of fighters) {
     if (f.boss || f.state === 'off' || f.state === 'back' || !f.body.brows) continue;
     f.pain = Math.max(0, (f.pain || 0) - dt);
+    wobbleEyes(f, dt);
     const awake = f.state !== 'down' && f.state !== 'ko' && f.state !== 'frozen';
     setFace(f.body, !awake ? null : f.burn > 0 || f.pain > 1.02 ? 'scream' : f.pain > 0.05 ? 'wince' : f.state === 'crawl' || f.broken || f.numb || (f.id && f.state !== 'idle' && f.health < f.maxHealth * 0.35) || f.wounds.some((w) => w?.on && w.open > 0.2) ? 'sore' : null, f.time + f.t);
   }
@@ -7527,6 +8027,72 @@ function popHead(f) {
   for (let i = 0; i < 46; i++) { const a = i * 2.4, y = 1 - i / 23, r = Math.sqrt(Math.max(0, 1 - y * y)), out = V(Math.cos(a) * r, y, Math.sin(a) * r); addSpark(V().copy(at).addScaledVector(out, 0.07 * z), out.multiplyScalar(1.6 + Math.random() * 2), new THREE.Color(rules.spray ? (i % 3 ? SPRAY : 0x8f1016) : 0xffd27a), 0.4 + Math.random() * 0.4, 8); }
   burst(at, 0xf1e8d2, 12, 2.2);
 }
+// ===== DODGING AND BLOCKING =====
+// Enemies watch your hands, your blades and anything flying at them. Good ones react more often.
+const ALERT = [0.24, 0.45, 0.68]; // easy, normal, hard: how likely they are to react to each swing
+const BLOCK_TIME = 0.62, DODGE_TIME = 0.42, BLOCK_BREAKS = 2.4; // enough heavy hits knock their guard away
+const BLOCKING = [0.13, -0.16, -0.44, -0.62, 0.74, -0.25]; // weapon held across the body
+const canBlock = (f) => f.armed && !!f.weapon && !['archer', 'mage', 'rogue'].includes(f.type.style) && !(f.broken & 2) && f.body.keep[1] > 9;
+// Everything that could hit someone right now
+let dangers = [];
+function findDangers(dt) {
+  dangers = [];
+  const add = (who, at, vel, far, flying) => { if (vel.length() > (flying ? 4 : 1.9)) dangers.push({ who, at, vel, far, flying }); };
+  const handTip = (hand, held) => held?.weapon?.blade ? V(0, held.weapon.blade[1] * 0.8, 0).applyQuaternion(held.mesh.quaternion).add(held.pos) : V().copy(hand.pos);
+  if (knockedOut <= 0) for (const side of SIDES) { const h = myHands[side]; if (!h.stab && !h.hold && !h.arriving) add(side, handTip(h, h.held), V().copy(h.vel), h.held ? 1.45 : 0.95); }
+  for (const [id, p] of friends) if (p.now) for (const side of SIDES) {
+    const spot = V().copy(p.now[side].pos), last = (p.handWas ||= {})[side]; p.handWas[side] = spot;
+    if (last && dt > 0) { const v = V().subVectors(spot, last).divideScalar(dt); if (v.length() < 14) add(id + side, spot, v, 1.3); }
+  }
+  for (const o of objects) if (!o.heldBy && !o.stuck && !o.planted && !parked(o)) add('o' + o.id, o.pos, o.vel, 3, true);
+  bolts.forEach((b, i) => { if (b.life > 0 && b.mine) add('b' + i, b.mesh.position, b.vel, 3.2, true); });
+}
+function react(f, dt) {
+  f.ready = (f.ready || 0) - dt;
+  if (!rules.fight || f.dummy || f.boss || f.burn > 0) return false;
+  let threat = null;
+  for (const d of dangers) {
+    const to = V().subVectors(f.neck, d.at), far = Math.min(V().subVectors(f.headPos, d.at).length(), to.length());
+    if (far > d.far * Math.sqrt(f.body.tall) || to.normalize().dot(V().copy(d.vel).normalize()) < (d.flying ? 0.9 : 0.25)) continue;
+    threat = d; break;
+  }
+  if (!threat) { f.watching = null; return false; }
+  if (f.watching === threat.who) return false; // has already decided about this one
+  f.watching = threat.who;
+  const wit = f.type.wit ?? { knight: 1.1, rogue: 1.5, mage: 0.85, archer: 0.9, berserker: 0.6, brute: 0.55, warlord: 1.35, giant: 0.4 }[f.type.name.toLowerCase()] ?? 1;
+  const seen = Math.sin(f.yaw) * (threat.at.x - f.pos.x) + Math.cos(f.yaw) * (threat.at.z - f.pos.z) < 0.25; // not from behind
+  if (f.ready > 0 || !seen || !['walk', 'recover', 'windup'].includes(f.state) || (f.state === 'windup' && f.t > 0.34) || Math.random() > Math.min(0.8, ALERT[rules.level] * wit) || f.lucky >= 2) { if (seen && f.ready <= 0) f.lucky = 0; return false; } // never more than twice in a row
+  f.lucky = (f.lucky || 0) + 1;
+  f.ready = 0.55 + Math.random() * 1.1;
+  if (canBlock(f) && !threat.flying && Math.random() < 0.62 || canBlock(f) && threat.flying && Math.random() < 0.3) { f.worn = 0; enter(f, 'block'); return true; }
+  // Out of the way: to the side it is not coming from, or straight back
+  const side = V(-threat.vel.z, 0, threat.vel.x).normalize(), out = V(f.pos.x - threat.at.x, 0, f.pos.z - threat.at.z).normalize();
+  if (side.dot(out) < 0) side.multiplyScalar(-1);
+  const way = side.multiplyScalar(threat.flying ? 1 : 0.55 + Math.random() * 0.4).addScaledVector(V(0, 0, 1).applyQuaternion(yawTurn(f.yaw)), threat.flying ? 0.1 : 1.1).normalize();
+  if (Math.abs(f.pos.x + way.x * 1.2) > ARENA - 0.5) way.x *= -1; if (Math.abs(f.pos.z + way.z * 1.2) > ARENA - 0.5) way.z *= -1;
+  enter(f, 'dodge');
+  f.vel.addScaledVector(way, f.type.beast === 'wolf' || f.type.style === 'rogue' ? 6 : f.body.tall > 1.3 ? 2.6 : 5);
+  f.leanVel.addScaledVector(way, 1.9);
+  return true;
+}
+// Would their weapon or shield stop a hit like this?
+const guarding = (f, from, zone) => f.state === 'block' && zone < 4 && Math.sin(f.yaw) * (from.x - f.pos.x) + Math.cos(f.yaw) * (from.z - f.pos.z) < -0.1; // only from the front, and not their legs
+// Steel on steel. The host works out if their guard holds
+function clash(f, dir, strong) {
+  if (f.state !== 'block') return;
+  f.worn = (f.worn || 0) + strong;
+  f.vel.addScaledVector(V(dir.x, 0, dir.z).normalize(), 0.5 + strong * 0.5);
+  f.leanVel.addScaledVector(V(dir.x, 0, dir.z), 0.6 + strong * 0.5);
+  if (f.worn > BLOCK_BREAKS * Math.sqrt(f.type.poise || 1)) { enter(f, 'stunned'); f.wait = 1.1; f.stagger = 1; cry(f, 'oof'); } // guard broken: now is your chance
+  else f.t = Math.min(f.t, 0.2); // keeps it up
+}
+function stopBlade(hand, f, hit, direction, speed) { // your swing has been blocked
+  const w = hand.held?.weapon, strong = clamp(speed / 7, 0.3, 1.3) * (w ? 0.6 + w.weight * 0.5 : 0.35) * (twoHanded(hand) ? 1.5 : 1), at = V().copy(hit.point).addScaledVector(direction, -0.06);
+  burst(at, 0xffd27a, 16, 3.4); sound(w && w !== WEAPONS.staff && w !== WEAPONS.club ? 'clang' : 'thud', at); thump(at, 0.5);
+  buzz(hand, 1, 130);
+  hand.cooldowns[f.id] = 0.32; hand.points = null; hand.drag = 0.2; hand.thump = 0.09; hand.thumpAt = V().copy(hand.pos).addScaledVector(direction, -0.05);
+  if (net.mode === 'client') send({ t: 'clash', e: f.id, d: pack(direction), s: r3(strong) }); else clash(f, direction, strong);
+}
 // ===== MOVEMENT =====
 const forward = V(), right = V();
 let running = 0, runKey = false, strideAt = 0; // running goes from 0 to 1, so you speed up smoothly
@@ -7732,6 +8298,11 @@ function updatePlayer(dt) {
     const v = V().subVectors(hand.pos, hand.last).divideScalar(Math.max(dt, 0.001));
     hand.last.copy(hand.pos);
     hand.vel.lerp(v, 1 - Math.exp(-35 * dt));
+    { // how fast it is turning
+      const t = Q().copy(hand.wasQuat ||= Q().copy(hand.quat)).invert().premultiply(hand.quat); hand.wasQuat.copy(hand.quat); if (t.w < 0) t.set(-t.x, -t.y, -t.z, -t.w);
+      const a = 2 * Math.acos(clamp(t.w, -1, 1)), s = Math.sqrt(1 - t.w * t.w); v.set(t.x, t.y, t.z).multiplyScalar(s > 1e-4 ? a / s / Math.max(dt, 0.001) : 0); if (v.length() > 26) v.multiplyScalar(26 / v.length());
+      hand.turning.lerp(v, 1 - Math.exp(-28 * dt));
+    }
 
     hand.aim.visible = false;
     if (inVR && hand.controller) {
@@ -7864,7 +8435,7 @@ function sendUpdate() {
   if (net.mode === 'client') {
     const o = [];
     for (const h of [myHands.left.held, myHands.right.held, ...Object.values(holsters).map((x) => x.held)]) { if (h) o.push([h.id, ...pack(h.pos), ...pack(h.mesh.quaternion)]); }
-    const s = SIDES.flatMap((side) => myHands[side].stab?.pull ? [[side === 'left' ? 0 : 1, ...pack(myHands[side].stab.pull)]] : []);
+    const s = SIDES.flatMap((side) => { const b = myHands[side].stab, k = side === 'left' ? 0 : 1; return b?.pull ? [[k, ...pack(V().copy(b.f.body.j[b.part]).add(b.pull)), b.f.id], ...(b.more?.goal ? [[k, ...pack(b.more.goal), b.more.f.id]] : [])] : []; });
     sendTo(net.host, { t: 'p', p: myPose(), o, s });
     for (const side of SIDES) { const h = myHands[side].table; if (h?.angle !== undefined) sendTo(net.host, { t: 'lift', i: flipTables.indexOf(h.t), a: r3(h.angle), d: h.dir }); }
   } else if (net.mode === 'host' && net.conns.size) {
@@ -7874,12 +8445,12 @@ function sendUpdate() {
       p.push([f.id, ...pack(g.head.pos), ...pack(g.head.quat), ...pack(g.left.pos), ...pack(g.left.quat), ...pack(g.right.pos), ...pack(g.right.quat), r3(g.yaw), Math.round(f.health), g.fists.left, g.fists.right, f.kicking ? 1 : 0, f.cls, r3(g.air)]);
     }
     tellAll({
-      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type, rules.dummy ? 1 : 0, rules.tall], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
+      t: 's', p, w: [wave, waveOn ? 1 : 0, r3(nextWave), r3(Math.max(0, travel)), r3(stopped), r3(stopRest)], b: [rules.sandbox ? 1 : 0, rules.count, rules.map, rules.level, rules.fight ? 1 : 0, rules.spray ? 1 : 0, mapNumber, rules.type, rules.dummy ? 1 : 0, rules.giants ? 1 : 0], tb: flipTables.map((t) => [r3(t.angle), t.dir]),
       o: objects.map((x) => [x.stuck ? -2 - x.stuck.f.id : x.holder ?? -1, ...pack(x.pos), ...pack(x.mesh.quaternion)]),
       pl: lineup.list,
       k: fighters.flatMap((f, i) => f.state !== 'off' && !f.boss && f.body.cuts?.length ? [[i, ...f.body.cuts.flat()]] : []),
       x: fighters.flatMap((f, i) => f.state !== 'off' && !f.boss && (f.burn > 0 || f.char > 0 || f.broken || f.numb) ? [[i, r3(Math.max(0, f.burn || 0)), r3(f.char || 0), r3(f.melt || 0), (f.broken || 0) + (f.numb ? 16 : 0)]] : []),
-      e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0) + (f.typeId >= GIANTS ? 4 : 0), f.typeId < 0 ? -1 : f.typeId % GIANTS, ...(floppy(f) || f.state === 'back' ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
+      e: fighters.map((f) => f.state === 'off' ? [0] : f.boss ? packBoss(f) : [STATES.indexOf(f.state), r3(f.t), r3(f.pos.x), r3(f.pos.z), r3(f.yaw), r3(f.lean.x), r3(f.lean.z), r3(f.headTip.x), r3(f.headTip.z), r3(f.twist), r3(f.stagger), f.swings, f.body.cut, (f.armed ? 1 : 0) + (f.guard > 0 ? 2 : 0) + 4 * Math.floor(Math.max(0, f.typeId) / GIANTS), f.typeId < 0 ? -1 : f.typeId % GIANTS, ...(floppy(f) || f.state === 'back' ? f.body.j.flatMap((v) => [Math.round(v.x * 100), Math.round(v.y * 100), Math.round(v.z * 100)]) : [])]),
     });
   }
 }
@@ -7905,9 +8476,9 @@ function hostHears(id, m) {
       const held = numbers(x, 8) && objects[x[0]], q = held && quatOf(x.slice(4, 8));
       if (q && held.holder === id) { held.net.pos.set(x[1], x[2], x[3]); held.net.quat.copy(q); }
     }
-    if (Array.isArray(m.s)) for (const x of m.s.slice(0, 2)) if (numbers(x, 4)) for (const e of fighters) for (const h of e.holds) if (h.who === id && h.item !== null && h.side === SIDES[x[0]]) { h.pull.set(x[1], x[2], x[3]); if (h.pull.length() > 0.4) h.pull.multiplyScalar(0.4 / h.pull.length()); }
+    if (Array.isArray(m.s)) for (const x of m.s.slice(0, 4)) if (numbers(x, 5) && fighters[x[4]]) { const e = fighters[x[4]]; for (const h of e.holds) if (h.who === id && h.item !== null && h.side === SIDES[x[0]]) { const now = e.body.j[h.part], to = V(x[1], x[2], x[3]).sub(now); if (to.length() > 0.9) to.multiplyScalar(0.9 / to.length()); (h.goal ||= V()).copy(now).add(to); } }
   } else if (m.t === 'take' && o && o.holder === null) {
-    o.holder = id; o.heldBy = { held: o }; o.stuck = null;
+    o.holder = id; o.heldBy = { held: o }; o.stuck = null; if (o.planted) unplant(o);
     o.net.pos.copy(o.pos); o.net.quat.copy(o.mesh.quaternion);
   } else if (m.t === 'drop' && o && o.holder === id) {
     const p = vec(m.p), q = quatOf(m.q), v = vec(m.v);
@@ -7915,9 +8486,9 @@ function hostHears(id, m) {
     if (p && q && v) {
       o.pos.copy(p); o.mesh.quaternion.copy(q); o.vel.copy(v);
       if (v.length() > 14) o.vel.multiplyScalar(14 / v.length());
-      o.spin.set(-o.vel.z, 0, o.vel.x).multiplyScalar(-1.2);
+      { const w = vec(m.w); if (w && w.length() < 40) o.spin.copy(w); else o.spin.set(0, 0, 0); if (o.solid) o.solid.still = 0; }
       const s = numbers(m.s, 10), into = s && fighters[s[0]], off = s && vec(s.slice(3, 6)), turn = s && quatOf(s.slice(6, 10));
-      if (into?.id && !into.boss && into.state !== 'off' && into.body.j[s[1]] && off && turn && off.length() < 2) { o.stuck = { f: into, part: s[1], depth: clamp(s[2], 0, 0.7), off, turn }; o.vel.set(0, 0, 0); }
+      if (into?.id && !into.boss && into.state !== 'off' && into.body.j[s[1]] && off && turn && off.length() < 2) { o.stuck = { f: into, part: s[1], depth: clamp(s[2], 0, 0.7), off, turn }; o.fly = 0.1; o.vel.set(0, 0, 0); }
       o.boost = Number.isFinite(m.b) ? clamp(m.b, 0.5, 2.5) : 1;
     }
   } else if (m.t === 'hit' && e) {
@@ -7932,6 +8503,7 @@ function hostHears(id, m) {
   else if (m.t === 'mark' && e) { if (hearMark(m)) tellAll(m, id); }
   else if (m.t === 'snap' && e && Number.isInteger(m.b) && [1, 2, 4, 8, 16, 32].includes(m.b) && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) breakBone(e, m.b);
   else if (m.t === 'open' && e) { if (hearOpen(m)) tellAll(m, id); }
+  else if (m.t === 'clash' && e && !e.boss) { const d = vec(m.d); if (d && m.s > 0 && m.s < 4) clash(e, d.normalize(), m.s); }
   else if (m.t === 'squash' && e) { if (hearSquash(m)) { if (m.k < 0.2) cry(e, 'scream'); tellAll(m, id); } }
   else if (m.t === 'crush' && e && e.id && !e.boss && e.holds.concat(e.lastHold || []).some((h) => h.who === id)) sever(e, 1, UP, [1, 0, 0]);
   else if (m.t === 'back' && Array.isArray(m.e) && m.v >= 0 && m.v <= 5) { for (const n of m.e.slice(0, 12)) if (Number.isInteger(n) && fighters[n]) pushBack(fighters[n], m.v); }
@@ -7995,7 +8567,7 @@ function clientHears(m) {
   else if (m.t === 's') {
     if (Array.isArray(m.p)) for (const x of m.p) if (Array.isArray(x) && friends.has(x[0])) readPose(friends.get(x[0]), x.slice(1));
     if (numbers(m.b, 8)) {
-      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5], dummy: !!m.b[8], type: clamp(m.b[7] | 0, -1, TYPES.length - 1), tall: clamp(m.b[9] | 0, 0, 2) });
+      Object.assign(rules, { sandbox: !!m.b[0], count: clamp(m.b[1] | 0, 1, MAX_ENEMIES), map: clamp(m.b[2] | 0, 1, MAPS.length - 1), level: clamp(m.b[3] | 0, 0, 2), fight: !!m.b[4], spray: !!m.b[5], dummy: !!m.b[8], type: clamp(m.b[7] | 0, -1, LAST_KIND), giants: !!m.b[9] });
       if (m.b[6] !== mapNumber && MAPS[m.b[6]]) {
         for (const side of SIDES) { letGo(myHands[side], V()); letGoFighter(myHands[side]); }
         for (const f of fighters) f.state = 'off';
@@ -8028,7 +8600,7 @@ function clientHears(m) {
       if (f.boss && state !== 'off') { hearBoss(f, x); return; }
       if (state === 'off') { clearHoles(f); for (const w of f.wounds) if (w) w.on = false; if (f.state !== 'off') { burst(V(f.pos.x, 0.4, f.pos.z), 0xb8a78c, 24, 1.6); f.state = 'off'; } return; }
       if (!numbers(x, 15)) return;
-      const who = x[14] + (x[13] & 4 ? GIANTS : 0);
+      const who = x[14] + GIANTS * (x[13] >> 2 & 3);
       if (i && who !== f.typeId && validPerson(who)) { setType(f, who); f.state = 'off'; }
       const limp = ['rag', 'down', 'ko', 'back'].includes(state);
       if (state === 'back' && f.state !== 'back') { f.body.blend = 0; for (const side of SIDES) { const h = myHands[side]; if (h.stab?.f === f) { endStab(h); h.arriving = true; } } }
@@ -8148,7 +8720,7 @@ function leaveRoom(message) {
   for (const o of objects) { o.holder = null; o.heldBy = null; }
   setNet('solo', message || 'You left the room.');
   for (const h of Object.values(holsters)) h.held = null;
-  if (wasClient) { travel = 0; for (const f of fighters) f.state = 'off'; stopWaves(); resetObjects(); }
+  if (wasClient) { travel = 0; for (const f of fighters) f.state = 'off'; stopWaves(); showMap(0); resetObjects(); goToStart(); } // back to your own lobby
   refreshButtons();
   try { peer?.destroy(); } catch {}
 }
@@ -8318,6 +8890,41 @@ on('mute', () => {
   showMuted();
   playAmbience(bedName);
 });
+// Recording or choosing your own pain sounds
+const voiceSay = (text) => { $('voicestatus').textContent = text; };
+const showOwn = () => { $('voicekind').replaceChildren(...OWN_KINDS.map(([k, name]) => { const o = document.createElement('option'), n = ownVoices[k]?.length || 0; o.value = k; o.textContent = name + (n ? '  (' + n + ' saved)' : ''); return o; })); };
+const refreshOwn = () => { const k = $('voicekind').value; showOwn(); if (k) $('voicekind').value = k; };
+showOwn();
+let recorder = null;
+on('voicerec', async () => {
+  startAudio();
+  if (recorder) { recorder.stop(); return; }
+  const kind = $('voicekind').value;
+  let mic;
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } }); } catch { voiceSay('The microphone is not allowed. You can choose files instead.'); return; }
+  const bits = [];
+  recorder = new MediaRecorder(mic);
+  recorder.ondataavailable = (e) => bits.push(e.data);
+  recorder.onstop = async () => {
+    recorder = null; $('voicerec').textContent = 'Record';
+    for (const t of mic.getTracks()) t.stop();
+    try { const why = keepOwn(kind, await audio.decodeAudioData(await new Blob(bits).arrayBuffer())); voiceSay(why || 'Saved. This is how it sounds.'); if (!why) voicePreview(kind); } catch { voiceSay('That did not record properly. Try again.'); }
+    refreshOwn();
+  };
+  recorder.start(); $('voicerec').textContent = 'Stop'; voiceSay('Recording… make the noise now!');
+  const mine = recorder; setTimeout(() => { if (recorder === mine) mine.stop(); }, 3000);
+});
+function voicePreview(kind) { play(kind + 'own', V().copy(eyePos).add(V(0, 0, -0.5)), 1); }
+on('voicefile', () => { startAudio(); $('voicefiles').click(); });
+$('voicefiles').addEventListener('change', async (e) => {
+  const kind = $('voicekind').value, files = [...e.target.files].slice(0, OWN_MOST); let good = 0, why = '';
+  for (const f of files) { try { const w = f.size > 2e7 ? 'That file is too big.' : keepOwn(kind, await audio.decodeAudioData(await f.arrayBuffer())); if (w) why = w; else good++; } catch { why = 'That is not a sound file I can read.'; } }
+  e.target.value = '';
+  voiceSay(good ? good + (good === 1 ? ' sound saved.' : ' sounds saved.') : why);
+  if (good) voicePreview(kind);
+  refreshOwn();
+});
+on('voiceclear', () => { const k = $('voicekind').value; delete ownVoices[k]; try { localStorage.setItem('ironyard-voices', JSON.stringify(ownVoices)); } catch {} if (audio) loadOwn(); refreshOwn(); voiceSay('Cleared. Back to the made-up voice.'); });
 // The spell wheel on a phone or computer
 let mixing = null; // null: off, [] or [first spell]: choosing two to mix
 const wheelButtons = SPELLS.map((s, i) => {
@@ -8493,7 +9100,7 @@ function updateText(dt) {
   const left = fighters.filter((f) => f.id && !f.dummy && alive(f)).length;
   const news = stopped > 0 && knockedOut <= 0 ? 'Time is stopped: ' + Math.ceil(stopped) : knockedOut > 0 ? 'Knocked out! Back in a moment…'
     : travel > 0 ? 'Leaving for ' + MAPS[rules.map].name + ' in ' + Math.ceil(travel)
-    : mapNumber === 0 ? 'Use the book to choose a fight, then press Start'
+    : mapNumber === 0 ? net.mode === 'solo' ? 'This is the lobby. Pick a fight in the book, then press Start' : 'Use the book to choose a fight, then press Start'
     : fighting ? big.info.name + ': ' + Math.ceil(big.health / big.maxHealth * 100) + '% health' + (big.act === 'stun' ? '. Stunned, attack now!' : '')
     : rules.sandbox ? 'Sandbox: ' + left + (left === 1 ? ' enemy' : ' enemies') + ' here'
     : waveOn ? 'Wave ' + wave + ': ' + left + (left === 1 ? ' enemy' : ' enemies') + ' left'
@@ -8519,6 +9126,7 @@ function update(dt) {
     if (world > 0 && net.mode !== 'client') objectsHitFighters(world / 2);
   }
   updateRewinds(dt);
+  if (net.mode !== 'client') findDangers(dt);
   for (const f of fighters) updateFighter(f, world);
   if (net.mode !== 'client' && world > 0) for (const f of fighters) if (f.id && !f.boss && f.state !== 'off' && f.state !== 'back') recordPast(f, world);
   updateBossDangers(world);
@@ -8535,6 +9143,7 @@ function update(dt) {
   updateDarts(world, dt);
   updateTables(world);
   followStuck();
+  updatePins(world);
   updateWounds();
   updateBleeding(world, dt);
   updateLasers(dt);
@@ -8552,6 +9161,7 @@ function update(dt) {
   updateHealth(dt);
   updateNet(dt);
   updateShadows();
+  updateSun(eyePos, dt);
   updateText(dt);
 
   gongRest -= dt;
@@ -8562,7 +9172,7 @@ function update(dt) {
 
   // Add your own game code here
 }
-showMap(1); // playing alone starts in the Ironyard
+showMap(0); // everyone starts in the lobby
 resetObjects();
 let lastClass = 0;
 try { lastClass = Math.max(0, CLASSES.findIndex((c) => c.name === localStorage.getItem('ironyard-class'))); } catch {}
